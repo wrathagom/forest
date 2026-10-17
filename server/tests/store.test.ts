@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/store/db";
@@ -286,6 +286,52 @@ describe("agent_sessions profile column", () => {
     const db = openDb(":memory:");
     const cols = db.query<{ name: string }, []>("PRAGMA table_info(agent_sessions)").all().map((c) => c.name);
     expect(cols.filter((c) => c === "profile")).toHaveLength(1);
+  });
+});
+
+describe("compaction records migration", () => {
+  test("converts stored compaction lines to events and drops summary messages", () => {
+    const fixtures = join(import.meta.dir, "fixtures/claude-jsonl");
+    const boundary = readFileSync(join(fixtures, "compact-boundary.jsonl"), "utf8").trim();
+    const summary = readFileSync(join(fixtures, "compact-summary.jsonl"), "utf8").trim();
+
+    // Simulate a database written by the old parser: both lines stored as messages.
+    const file = join(mkdtempSync(join(tmpdir(), "forest-db-")), "forest.db");
+    const db1 = openDb(file);
+    db1.exec("PRAGMA user_version = 0");
+    db1.query(
+      "INSERT INTO agent_sessions (session_id, agent, cwd, last_activity, message_count, imported_at, source) VALUES ('sid-test-1', 'claude', '/tmp/proj', 1, 3, 1, 'scan')",
+    ).run();
+    const insert = db1.query<{ id: number }, [string, string, string]>(
+      "INSERT INTO agent_messages (session_id, uuid, role, content, timestamp) VALUES ('sid-test-1', ?, ?, ?, 1) RETURNING id",
+    );
+    insert.get("u-user", "user", '{"type":"user","message":{"role":"user","content":"hi"}}');
+    insert.get("u-boundary", "system", boundary);
+    const sumId = insert.get("u-summary", "user", summary)!.id;
+    db1.query("INSERT INTO agent_messages_fts (session_id, message_id, text) VALUES ('sid-test-1', ?, 'summary text')").run(sumId);
+    db1.close();
+
+    const db2 = openDb(file);
+    const kinds = db2
+      .query<{ kind: string }, []>("SELECT kind FROM agent_session_events ORDER BY timestamp")
+      .all()
+      .map((r) => r.kind);
+    expect(kinds).toEqual(["compacted", "compact_summary"]);
+    const roles = db2
+      .query<{ role: string }, []>("SELECT role FROM agent_messages ORDER BY id")
+      .all()
+      .map((r) => r.role);
+    expect(roles).toEqual(["user", "system"]);
+    expect(db2.query<{ n: number }, []>("SELECT count(*) AS n FROM agent_messages_fts").get()?.n).toBe(0);
+    expect(
+      db2.query<{ message_count: number }, []>("SELECT message_count FROM agent_sessions").get()?.message_count,
+    ).toBe(2);
+    db2.close();
+
+    // Runs once: reopening doesn't duplicate the events.
+    const db3 = openDb(file);
+    expect(db3.query<{ n: number }, []>("SELECT count(*) AS n FROM agent_session_events").get()?.n).toBe(2);
+    db3.close();
   });
 });
 

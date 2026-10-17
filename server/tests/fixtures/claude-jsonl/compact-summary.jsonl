@@ -1,0 +1,1 @@
+{"parentUuid":"01HX0000000000000000000010","type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"timestamp":"2026-05-09T13:00:00.100Z","uuid":"01HX0000000000000000000011","message":{"role":"user","content":"This session is being continued from a previous conversation.\n\nSummary:\n1. Fixing the compaction parser."},"sessionId":"sid-test-1","cwd":"/tmp/proj"}

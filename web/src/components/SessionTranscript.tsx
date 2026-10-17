@@ -6,6 +6,62 @@ import { parseMessageContent } from "../lib/transcript";
 
 export type ResumeKind = "default" | "in-main" | "recreate-worktree";
 
+type Compaction = {
+  timestamp: number;
+  trigger: string | null;
+  preTokens: number | null;
+  postTokens: number | null;
+  summary: string | null;
+};
+
+function parsePayload(payload: string | null): Record<string, unknown> {
+  if (!payload) return {};
+  try {
+    const v = JSON.parse(payload);
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Pair each `compacted` event with the `compact_summary` that follows it (Claude
+ * Code writes the boundary marker, then the summary line, back to back).
+ */
+export function compactionsFrom(events: AgentSessionDetail["events"]): Compaction[] {
+  const out: Compaction[] = [];
+  for (const e of events) {
+    const p = parsePayload(e.payload);
+    if (e.kind === "compacted") {
+      out.push({
+        timestamp: e.timestamp,
+        trigger: typeof p.trigger === "string" ? p.trigger : null,
+        preTokens: typeof p.preTokens === "number" ? p.preTokens : null,
+        postTokens: typeof p.postTokens === "number" ? p.postTokens : null,
+        summary: null,
+      });
+    } else if (e.kind === "compact_summary" && typeof p.summary === "string") {
+      const last = out[out.length - 1];
+      if (last && last.summary === null) last.summary = p.summary;
+      else out.push({ timestamp: e.timestamp, trigger: null, preTokens: null, postTokens: null, summary: p.summary });
+    }
+  }
+  return out;
+}
+
+function kTokens(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+function compactionLabel(c: Compaction): string {
+  const parts = ["context compacted"];
+  if (c.trigger) parts.push(c.trigger);
+  if (c.preTokens !== null && c.postTokens !== null) {
+    parts.push(`${kTokens(c.preTokens)} → ${kTokens(c.postTokens)} tokens`);
+  }
+  return parts.join(" · ");
+}
+
 /** Must stay in step with the msg-flash animation duration in styles.css. */
 const FLASH_MS = 1200;
 
@@ -87,6 +143,25 @@ export default function SessionTranscript(props: {
       .filter(({ blocks }) => blocks.length > 0);
   });
 
+  // Messages with compaction dividers spliced in at their timestamps.
+  const timeline = createMemo(() => {
+    const d = data();
+    if (!d) return [];
+    const pending = compactionsFrom(d.events);
+    const items: Array<
+      | { kind: "msg"; msg: AgentSessionDetail["messages"][number]; blocks: ReturnType<typeof parseMessageContent> }
+      | { kind: "compaction"; compaction: Compaction }
+    > = [];
+    for (const v of visibleMessages()) {
+      while (pending.length > 0 && pending[0]!.timestamp <= v.msg.timestamp) {
+        items.push({ kind: "compaction", compaction: pending.shift()! });
+      }
+      items.push({ kind: "msg", ...v });
+    }
+    for (const c of pending) items.push({ kind: "compaction", compaction: c });
+    return items;
+  });
+
   return (
     <Show when={data()} fallback={<div class="muted" style={{ padding: "1rem" }}>loading transcript…</div>}>
       {(d) => (
@@ -130,13 +205,29 @@ export default function SessionTranscript(props: {
             onJump={jumpTo}
           />
           <ol class="session-transcript-body" ref={bodyRef}>
-            <For each={visibleMessages()}>
-              {({ msg, blocks }) => (
-                <li class={`msg msg-${msg.role}`} data-msg-uuid={msg.uuid ?? undefined}>
-                  <span class="muted msg-role">{msg.role}</span>
-                  <MessageBlocks blocks={blocks} />
-                </li>
-              )}
+            <For each={timeline()}>
+              {(item) =>
+                item.kind === "compaction" ? (
+                  <li class="msg-compaction">
+                    <Show
+                      when={item.compaction.summary}
+                      fallback={<span class="msg-compaction-label">{compactionLabel(item.compaction)}</span>}
+                    >
+                      {(summary) => (
+                        <details>
+                          <summary class="msg-compaction-label">{compactionLabel(item.compaction)}</summary>
+                          <pre class="msg-content">{summary()}</pre>
+                        </details>
+                      )}
+                    </Show>
+                  </li>
+                ) : (
+                  <li class={`msg msg-${item.msg.role}`} data-msg-uuid={item.msg.uuid ?? undefined}>
+                    <span class="muted msg-role">{item.msg.role}</span>
+                    <MessageBlocks blocks={item.blocks} />
+                  </li>
+                )
+              }
             </For>
           </ol>
         </div>

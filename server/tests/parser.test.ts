@@ -7,6 +7,31 @@ const fix = (name: string) =>
   readFileSync(join(import.meta.dir, "fixtures/claude-jsonl", name), "utf8").trim();
 
 describe("parseClaudeJsonlLine", () => {
+  test("compact_boundary → compacted event with trigger and token counts", () => {
+    const out = parseClaudeJsonlLine(fix("compact-boundary.jsonl"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.events).toHaveLength(1);
+    expect(out.events[0]!.kind).toBe("compacted");
+    expect(JSON.parse(out.events[0]!.payload!)).toEqual({
+      trigger: "auto",
+      preTokens: 278263,
+      postTokens: 23771,
+    });
+  });
+
+  test("compact summary → compact_summary event, not a user message", () => {
+    const out = parseClaudeJsonlLine(fix("compact-summary.jsonl"));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.messages).toHaveLength(0);
+    expect(out.fts).toHaveLength(0);
+    expect(out.session.first_user_msg).toBeUndefined();
+    expect(out.events).toHaveLength(1);
+    expect(out.events[0]!.kind).toBe("compact_summary");
+    expect(JSON.parse(out.events[0]!.payload!).summary).toContain("Fixing the compaction parser.");
+  });
+
   test("user-text → one user message, no tool calls", () => {
     const out = parseClaudeJsonlLine(fix("user-text.jsonl"));
     expect(out.ok).toBe(true);

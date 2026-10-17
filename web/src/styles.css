@@ -932,6 +932,20 @@ a.chip:hover { text-decoration: underline; }
 }
 .msg-user .msg-content { border-left: 2px solid var(--accent); }
 
+/* compaction divider: where Claude Code summarised and dropped earlier context */
+.msg-compaction { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.msg-compaction-label {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--fg-dim);
+  border-top: 1px dashed var(--border);
+  padding-top: 0.35rem;
+}
+.msg-compaction summary { cursor: pointer; }
+.msg-compaction summary:hover { color: var(--fg); }
+.msg-compaction details > .msg-content { margin-top: 0.3rem; }
+
 /* parsed message blocks: prose + tool pills (shared with mobile, see mobile.css) */
 .msg-blocks { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
 .session-transcript .msg-blocks {
