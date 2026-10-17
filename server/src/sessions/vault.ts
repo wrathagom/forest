@@ -331,8 +331,15 @@ export class Vault {
 
   appendEvents(rows: SessionEventRecord[]): void {
     if (rows.length === 0) return;
+    // The scanner re-reads a whole transcript whenever its mtime moves, so the
+    // same events arrive again on every rescan — skip ones already stored.
     const insert = this.db.query(
-      "INSERT INTO agent_session_events (session_id, kind, timestamp, payload) VALUES (?, ?, ?, ?)",
+      `INSERT INTO agent_session_events (session_id, kind, timestamp, payload)
+       SELECT ?1, ?2, ?3, ?4
+        WHERE NOT EXISTS (
+          SELECT 1 FROM agent_session_events
+           WHERE session_id = ?1 AND kind = ?2 AND timestamp = ?3
+        )`,
     );
     const tx = this.db.transaction(() => {
       for (const e of rows) insert.run(e.session_id, e.kind, e.timestamp, e.payload);

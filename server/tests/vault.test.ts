@@ -173,6 +173,19 @@ describe("Vault.appendEvents", () => {
       .get("sid-1");
     expect(ev?.kind).toBe("compacted");
   });
+
+  test("skips events already stored, since rescans replay the whole transcript", () => {
+    const db = openDb(":memory:");
+    const v = new Vault(db);
+    v.upsertSession({ ...baseSession, source: "scan" });
+    const ev = { session_id: "sid-1", kind: "compacted" as const, timestamp: 2_000, payload: null };
+    v.appendEvents([ev]);
+    v.appendEvents([ev]);
+    const n = db
+      .query<{ n: number }, [string]>("SELECT count(*) AS n FROM agent_session_events WHERE session_id = ?")
+      .get("sid-1");
+    expect(n?.n).toBe(1);
+  });
 });
 
 describe("Vault read APIs", () => {

@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { compactEventFromRaw, type SessionEventRecord } from "../sessions/parser";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS projects (
@@ -173,6 +174,53 @@ function addColumnIfMissing(db: Database, table: string, column: string, decl: s
   return true;
 }
 
+// Before the parser understood compaction, every compaction stored its summary
+// as a `user` message (inflating counts and search) and no `compacted` event was
+// ever written. The raw lines are still in agent_messages.content, so convert
+// them in place once: emit the events and drop the summary messages.
+function migrateCompactionRecords(db: Database): void {
+  const rows = db
+    .query<{ id: number; session_id: string; content: string }, []>(
+      `SELECT id, session_id, content FROM agent_messages
+        WHERE content LIKE '%compact_boundary%' OR content LIKE '%"isCompactSummary":true%'`,
+    )
+    .all();
+  const events: SessionEventRecord[] = [];
+  const summaryIds: number[] = [];
+  const touched = new Set<string>();
+  for (const r of rows) {
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(r.content);
+    } catch {
+      continue;
+    }
+    const ts = typeof raw.timestamp === "string" ? Date.parse(raw.timestamp) : NaN;
+    if (Number.isNaN(ts)) continue;
+    const ev = compactEventFromRaw(raw, r.session_id, ts);
+    if (!ev) continue;
+    events.push(ev);
+    if (ev.kind === "compact_summary") {
+      summaryIds.push(r.id);
+      touched.add(r.session_id);
+    }
+  }
+  const insertEvent = db.query(
+    "INSERT INTO agent_session_events (session_id, kind, timestamp, payload) VALUES (?, ?, ?, ?)",
+  );
+  const deleteFts = db.query("DELETE FROM agent_messages_fts WHERE message_id = ?");
+  const deleteMsg = db.query("DELETE FROM agent_messages WHERE id = ?");
+  const recount = db.query(
+    "UPDATE agent_sessions SET message_count = (SELECT count(*) FROM agent_messages WHERE session_id = ?1) WHERE session_id = ?1",
+  );
+  for (const e of events) insertEvent.run(e.session_id, e.kind, e.timestamp, e.payload);
+  for (const id of summaryIds) {
+    deleteFts.run(id);
+    deleteMsg.run(id);
+  }
+  for (const sid of touched) recount.run(sid);
+}
+
 export function openDb(path: string): Database {
   const db = new Database(path);
   db.exec("PRAGMA journal_mode = WAL"); // no-op on :memory: — that's fine
@@ -199,6 +247,15 @@ export function openDb(path: string): Database {
         output_tokens = (SELECT COALESCE(SUM(output_tokens), 0) FROM agent_messages WHERE session_id = agent_sessions.session_id),
         cache_tokens  = (SELECT COALESCE(SUM(cache_create_tokens), 0) + COALESCE(SUM(cache_read_tokens), 0) FROM agent_messages WHERE session_id = agent_sessions.session_id)
     `);
+  }
+
+  // One-shot data migrations, gated on PRAGMA user_version.
+  const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+  if (version < 1) {
+    db.transaction(() => {
+      migrateCompactionRecords(db);
+      db.exec("PRAGMA user_version = 1");
+    })();
   }
   return db;
 }

@@ -45,7 +45,7 @@ export type ToolResultPatch = {
 
 export type SessionEventRecord = {
   session_id: string;
-  kind: "compacted" | "started" | "ended" | "resumed" | "model_changed";
+  kind: "compacted" | "compact_summary" | "started" | "ended" | "resumed" | "model_changed";
   timestamp: number;
   payload: string | null;
 };
@@ -99,6 +99,44 @@ function toFtsText(content: unknown): string {
   return parts.join("\n");
 }
 
+/**
+ * A compaction writes two lines: a `system`/`compact_boundary` marker carrying
+ * `compactMetadata`, then a `user` line flagged `isCompactSummary` whose content
+ * is the summary the model continues from. The summary is not something the
+ * user typed, so it becomes a `compact_summary` event rather than a message.
+ * Returns null for every other kind of line.
+ */
+export function compactEventFromRaw(
+  raw: Record<string, unknown>,
+  sessionId: string,
+  ts: number,
+): SessionEventRecord | null {
+  if (raw.type === "system" && raw.subtype === "compact_boundary") {
+    const meta = (raw.compactMetadata as Record<string, unknown>) ?? {};
+    const num = (v: unknown) => (typeof v === "number" ? v : null);
+    return {
+      session_id: sessionId,
+      kind: "compacted",
+      timestamp: ts,
+      payload: JSON.stringify({
+        trigger: typeof meta.trigger === "string" ? meta.trigger : null,
+        preTokens: num(meta.preTokens),
+        postTokens: num(meta.postTokens),
+      }),
+    };
+  }
+  if (raw.isCompactSummary === true) {
+    const content = ((raw.message as Record<string, unknown>) ?? {}).content;
+    return {
+      session_id: sessionId,
+      kind: "compact_summary",
+      timestamp: ts,
+      payload: JSON.stringify({ summary: toFtsText(content) }),
+    };
+  }
+  return null;
+}
+
 export function parseClaudeJsonlLine(line: string): ParseResult {
   let raw: Record<string, unknown>;
   try {
@@ -112,6 +150,20 @@ export function parseClaudeJsonlLine(line: string): ParseResult {
   const ts = tsMs(raw.timestamp);
   if (!sessionId || !cwd || ts === null) {
     return { ok: false, reason: "missing sessionId/cwd/timestamp" };
+  }
+
+  const compactEvent = compactEventFromRaw(raw, sessionId, ts);
+  if (compactEvent?.kind === "compact_summary") {
+    return {
+      ok: true,
+      session: { session_id: sessionId, agent: "claude", cwd, last_activity: ts },
+      messages: [],
+      toolCalls: [],
+      toolResults: [],
+      events: [compactEvent],
+      fts: [],
+      unrecognized: 0,
+    };
   }
 
   const type = typeof raw.type === "string" ? raw.type : "";
@@ -199,14 +251,7 @@ export function parseClaudeJsonlLine(line: string): ParseResult {
     }
   }
 
-  if (type === "compact") {
-    events.push({
-      session_id: sessionId,
-      kind: "compacted",
-      timestamp: ts,
-      payload: null,
-    });
-  }
+  if (compactEvent) events.push(compactEvent);
 
   return {
     ok: true,

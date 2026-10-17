@@ -404,3 +404,34 @@ test("Resume button shows 'Resume (worktree gone)' when cwd_exists=0", async () 
   ));
   await waitFor(() => container.textContent?.includes("worktree gone"));
 });
+
+test("renders a compaction divider with its summary between messages", async () => {
+  const api = await import("../src/api");
+  const msg = (id: number, ts: number, text: string) => ({
+    id, uuid: `u${id}`, role: "user",
+    content: JSON.stringify({ type: "user", message: { role: "user", content: text } }),
+    timestamp: ts, model: null, input_tokens: null, cache_create_tokens: null,
+    cache_read_tokens: null, output_tokens: null, stop_reason: null,
+  });
+  (api.getAgentSessionDetail as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+    session: {
+      session_id: "s5", agent: "claude", project_id: "p1", cwd: "/proj",
+      worktree_label: "main", branch: null, cwd_exists: 1, parent_session_id: null,
+      started_at: 0, last_activity: 30, message_count: 2, first_user_msg: null, title: null,
+    },
+    messages: [msg(1, 10, "before"), msg(2, 30, "after")],
+    toolCalls: [],
+    events: [
+      { id: 1, kind: "compacted", timestamp: 20, payload: '{"trigger":"auto","preTokens":278263,"postTokens":23771}' },
+      { id: 2, kind: "compact_summary", timestamp: 21, payload: '{"summary":"the earlier work"}' },
+    ],
+  });
+  const { container } = render(() => (
+    <SessionTranscript sessionId="s5" onResume={() => {}} />
+  ));
+  await waitFor(() => expect(container.querySelector(".msg-compaction")).not.toBeNull());
+  const items = Array.from(container.querySelectorAll(".session-transcript-body > li"));
+  expect(items.map((li) => li.className)).toEqual(["msg msg-user", "msg-compaction", "msg msg-user"]);
+  expect(items[1]!.textContent).toContain("auto · 278k → 24k tokens");
+  expect(items[1]!.querySelector("details pre")?.textContent).toBe("the earlier work");
+});
