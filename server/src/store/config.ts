@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { Database } from "bun:sqlite";
 
 export const DEFAULT_POLL_INTERVAL_MS = 10_000;
@@ -258,4 +259,55 @@ export function setBbsConfig(db: import("bun:sqlite").Database, input: BbsConfig
 export function maskKey(key: string | null): string | null {
   if (!key) return null;
   return key.length <= 4 ? "••••" : `••••${key.slice(-4)}`;
+}
+
+export type McpConfig = {
+  /** Bearer token for /mcp. Null = the endpoint is disabled. */
+  token: string | null;
+  /** host[:port] values callbacks may be sent to, e.g. "localhost:3000". */
+  callbackHosts: string[];
+  /** Browser Origins allowed to call /mcp (requests without Origin skip this check). */
+  allowedOrigins: string[];
+};
+
+function readStringList(db: import("bun:sqlite").Database, key: string): string[] {
+  const raw = getConfig(db, key);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function cleanList(list: string[]): string[] {
+  return [...new Set(list.map((s) => s.trim()).filter(Boolean))];
+}
+
+export function getMcpConfig(db: import("bun:sqlite").Database): McpConfig {
+  const token = getConfig(db, "mcp_token");
+  return {
+    token: token ? token : null,
+    callbackHosts: readStringList(db, "mcp_callback_hosts"),
+    allowedOrigins: readStringList(db, "mcp_allowed_origins"),
+  };
+}
+
+export function setMcpLists(
+  db: import("bun:sqlite").Database,
+  input: { callbackHosts?: string[]; allowedOrigins?: string[] },
+): void {
+  if (input.callbackHosts) setConfig(db, "mcp_callback_hosts", JSON.stringify(cleanList(input.callbackHosts)));
+  if (input.allowedOrigins) setConfig(db, "mcp_allowed_origins", JSON.stringify(cleanList(input.allowedOrigins)));
+}
+
+export function rotateMcpToken(db: import("bun:sqlite").Database): string {
+  const token = randomBytes(32).toString("base64url");
+  setConfig(db, "mcp_token", token);
+  return token;
+}
+
+export function clearMcpToken(db: import("bun:sqlite").Database): void {
+  setConfig(db, "mcp_token", "");
 }
