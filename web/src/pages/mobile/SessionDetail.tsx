@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, Show, For, onCleanup } from "solid-js";
+import { createSignal, createMemo, createEffect, on, Show, For, onCleanup } from "solid-js";
 import { useParams, useNavigate } from "@solidjs/router";
 import {
   getAgentSessionDetail, replyToSession, markSessionDone, getSessionWaiting, answerSessionChoice,
@@ -87,6 +87,9 @@ export default function SessionDetail() {
   };
 
   const waiting = () => (live()?.state === "waiting" ? live()!.waiting : null);
+  // A new waiting episode is a new menu: picks from the last one must not carry over.
+  const waitId = createMemo(() => waiting()?.waitId ?? null);
+  createEffect(on(waitId, () => setPicks({}), { defer: true }));
   const questions = (): MenuQuestion[] => (waiting()?.reason === "menu" ? waiting()!.questions ?? [] : []);
   const toggle = (q: MenuQuestion, label: string) => {
     const cur = picks()[q.question] ?? [];

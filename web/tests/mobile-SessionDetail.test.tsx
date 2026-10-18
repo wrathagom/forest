@@ -183,3 +183,35 @@ test("a permission prompt hides the reply box and points to the terminal", async
   await waitFor(() => expect(container.textContent).toMatch(/approve it in the terminal/i));
   expect(container.querySelector("textarea")).toBeNull();
 });
+
+test("menu picks reset when a new waiting episode arrives", async () => {
+  const intervals: Array<() => void> = [];
+  const realSetInterval = globalThis.setInterval;
+  const spy = vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => {
+    intervals.push(fn);
+    return realSetInterval(() => {}, ms ?? 0);
+  }) as typeof setInterval);
+  try {
+    getAgentSessionDetail.mockResolvedValue(detail());
+    const q = [{ question: "Pick a color", options: ["Red", "Blue"], multiSelect: false }];
+    getSessionWaiting.mockResolvedValue(menu(q));
+    const { container } = render(() => <SessionDetail />);
+    await waitFor(() => expect(container.querySelectorAll(".m-option").length).toBe(2));
+    fireEvent.click([...container.querySelectorAll(".m-option")][1]!);
+    const sendBtn = () => [...container.querySelectorAll("button")].find((b) => /send answer/i.test(b.textContent ?? "")) as HTMLButtonElement;
+    expect(sendBtn().disabled).toBe(false);
+    // the same poll with the same episode keeps the pick
+    intervals.forEach((f) => f());
+    await waitFor(() => expect(getSessionWaiting).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect([...container.querySelectorAll(".m-option")][1]!.getAttribute("aria-pressed")).toBe("true");
+    // a new episode (same question text) must not carry the old pick over
+    const next = menu(q);
+    getSessionWaiting.mockResolvedValue({ ...next, waiting: { ...next.waiting, waitId: "w9" } });
+    intervals.forEach((f) => f());
+    await waitFor(() => expect([...container.querySelectorAll(".m-option")][1]!.getAttribute("aria-pressed")).toBe("false"));
+    expect(sendBtn().disabled).toBe(true);
+  } finally {
+    spy.mockRestore();
+  }
+});
