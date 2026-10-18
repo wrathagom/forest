@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { LiveAgentSessions, type LiveUpdate } from "../src/sessions/live";
+import { LiveAgentSessions, asLaunchedVia, type LiveUpdate } from "../src/sessions/live";
 import { openDb } from "../src/store/db";
 import { makeDismissalStore } from "../src/store/dismissals";
 
@@ -198,18 +198,34 @@ describe("LiveAgentSessions", () => {
     expect(live.list(2).map((e) => e.agentSessionId)).toEqual(["open-b", "open-a"]);
   });
 
-  test("noteHeadlessRunStarted seeds a working entry with launchedVia=mobile", () => {
+  test("noteLaunched seeds a working entry bound to its PTY", () => {
     const live = new LiveAgentSessions();
-    live.noteHeadlessRunStarted({
+    live.noteLaunched({
       agentSessionId: "h1", projectId: "p1", projectName: "Proj",
       cwd: "/proj", worktreeLabel: "main", branch: "main", prompt: "go fix CI",
+      ptySessionId: "pty-1", launchedVia: "mcp",
     });
     const e = live.getEntry("h1")!;
     expect(e.state).toBe("working");
-    expect(e.launchedVia).toBe("mobile");
-    expect(e.ptySessionId).toBeNull();
+    expect(e.launchedVia).toBe("mcp");
+    expect(e.ptySessionId).toBe("pty-1");
     expect(e.lastUserMsg).toBe("go fix CI");
     expect(live.list()[0]!.agentSessionId).toBe("h1");
+  });
+
+  test("PreToolUse for AskUserQuestion is waiting; for other tools it is working", () => {
+    const live = new LiveAgentSessions();
+    live.applyHookEvent(ev({ event: "pretooluse", agentSessionId: "m1", toolName: "AskUserQuestion" }));
+    expect(live.getEntry("m1")!.state).toBe("waiting");
+    live.applyHookEvent(ev({ event: "pretooluse", agentSessionId: "m1", toolName: "Task" }));
+    expect(live.getEntry("m1")!.state).toBe("working");
+  });
+
+  test("asLaunchedVia narrows vault strings", () => {
+    expect(asLaunchedVia("mobile")).toBe("mobile");
+    expect(asLaunchedVia("mcp")).toBe("mcp");
+    expect(asLaunchedVia("scan")).toBeNull();
+    expect(asLaunchedVia(null)).toBeNull();
   });
 
   test("applyHookEvent carries launchedVia through from the update", () => {
@@ -222,7 +238,7 @@ describe("LiveAgentSessions", () => {
     const live = new LiveAgentSessions();
     live.applyHookEvent(ev({ event: "userpromptsubmit", agentSessionId: "h3" }));
     expect(live.getEntry("h3")!.launchedVia).toBeNull();
-    live.noteHeadlessRunStarted({ agentSessionId: "h4", projectId: "p", projectName: "P", cwd: "/p", worktreeLabel: "main", branch: null, prompt: "x" });
+    live.noteLaunched({ agentSessionId: "h4", projectId: "p", projectName: "P", cwd: "/p", worktreeLabel: "main", branch: null, prompt: "x", ptySessionId: "pty-4", launchedVia: "mobile" });
     live.applyHookEvent(ev({ event: "stop", agentSessionId: "h4" })); // no launchedVia in this update
     expect(live.getEntry("h4")!.launchedVia).toBe("mobile"); // preserved from prev
   });
