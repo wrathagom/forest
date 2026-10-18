@@ -8,6 +8,8 @@ import { agentSessionsRoutes } from "../src/routes/agent-sessions";
 import { transcriptPathFor } from "../src/sessions/transcript-relocate";
 import { upsertProject } from "../src/store/projects";
 import { LiveAgentSessions } from "../src/sessions/live";
+import { WaitingTracker } from "../src/sessions/waiting";
+import { preToolUseSingle, stopIdle, SID as HOOK_SID } from "./fixtures/hook-payloads";
 
 let tmp: string;
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), "forest-routes-")); });
@@ -238,6 +240,49 @@ describe("agent-sessions routes", () => {
     expect(ids).not.toContain("dismissed-2");
     expect(ids).toContain("closed-1");
   });
+
+  test("ingest passes hook payloads to the waiting tracker and live state", async () => {
+    const db = openDb(":memory:");
+    const live = new LiveAgentSessions();
+    const waiting = new WaitingTracker();
+    const routes = agentSessionsRoutes({
+      vault: new Vault(db), listProjects: () => [],
+      claudeConfigDirs: () => [{ path: tmp, profile: "default" }],
+      liveSessions: live, waiting,
+    });
+    const ingest = routes.find((r) => r.method === "POST" && /ingest/.test(r.pattern.source))!;
+    const post = (event: string, body: object) =>
+      ingest.handler(ctx(db, new Request("http://x/api/agent-sessions/ingest", {
+        method: "POST", headers: { "x-forest-event": event, "x-forest-pty": "pty-9" }, body: JSON.stringify(body),
+      }), {}));
+
+    expect((await post("pretooluse", preToolUseSingle)).status).toBe(200);
+    expect(waiting.get(HOOK_SID)!.reason).toBe("menu");
+    expect(live.getEntry(HOOK_SID)!.state).toBe("waiting");
+
+    await post("stop", stopIdle);
+    expect(waiting.get(HOOK_SID)!.reason).toBe("idle");
+  });
+
+  test("GET /api/agent-sessions/:sid/waiting reports live state + waiting info", async () => {
+    const db = openDb(":memory:");
+    const live = new LiveAgentSessions();
+    const waiting = new WaitingTracker();
+    waiting.apply("stop", stopIdle, 1);
+    live.noteLaunched({ agentSessionId: HOOK_SID, projectId: null, projectName: null, cwd: "/tmp/proj", worktreeLabel: null, branch: null, prompt: "x", ptySessionId: "pty-1", launchedVia: "mcp" });
+    const routes = agentSessionsRoutes({
+      vault: new Vault(db), listProjects: () => [],
+      claudeConfigDirs: () => [{ path: tmp, profile: "default" }],
+      liveSessions: live, waiting,
+    });
+    const route = routes.find((r) => r.method === "GET" && /waiting/.test(r.pattern.source))!;
+    const res = await route.handler(ctx(db, new Request(`http://x/api/agent-sessions/${HOOK_SID}/waiting`), { sid: HOOK_SID }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { state: string; ptySessionId: string; waiting: { reason: string } };
+    expect(body.state).toBe("working");
+    expect(body.ptySessionId).toBe("pty-1");
+    expect(body.waiting.reason).toBe("idle");
+  });
 });
 
 describe("POST /api/agent-sessions/:sid/prepare-resume", () => {
@@ -316,4 +361,5 @@ describe("POST /api/agent-sessions/:sid/prepare-resume", () => {
     const res = await call(route, db, "no-such-sid", { cwd: projectPath });
     expect(res.status).toBe(404);
   });
+
 });

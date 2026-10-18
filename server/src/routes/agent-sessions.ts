@@ -4,6 +4,8 @@ import { Vault } from "../sessions/vault";
 import { scanClaudeProjects, classifyCwd } from "../sessions/scanner";
 import { relocateTranscript } from "../sessions/transcript-relocate";
 import type { LiveAgentSessions } from "../sessions/live";
+import { asLaunchedVia } from "../sessions/live";
+import type { WaitingTracker, HookPayload } from "../sessions/waiting";
 import type { ClaudeConfigDir } from "../sessions/config-dirs";
 import type { SessionSummarizer } from "../sessions/summarizer";
 
@@ -12,6 +14,8 @@ export type RouteDeps = {
   listProjects: () => Array<{ id: string; path: string }>;
   claudeConfigDirs: () => ClaudeConfigDir[];
   liveSessions?: LiveAgentSessions;
+  /** Optional: derives the waiting reason from hook payloads. */
+  waiting?: WaitingTracker;
   projectName?: (id: string) => string | null;
   /** Optional. Supplies both the summary endpoints and the cwd whose own runs
    *  the ingest scan must skip — one dependency, so it cannot be half-wired.
@@ -30,7 +34,7 @@ export function agentSessionsRoutes(deps: RouteDeps): Route[] {
         const event = (ctx.request.headers.get("x-forest-event") ?? "unknown").toLowerCase();
         const ptyHint = ctx.request.headers.get("x-forest-pty") || null;
         const body = (await ctx.request.json().catch(() => null)) as
-          | { session_id?: string; cwd?: string; transcript_path?: string; prompt?: string }
+          | ({ session_id?: string; cwd?: string; transcript_path?: string; prompt?: string } & HookPayload)
           | null;
         if (!body?.session_id || !body.transcript_path) {
           return badRequest("session_id and transcript_path are required");
@@ -72,8 +76,10 @@ export function agentSessionsRoutes(deps: RouteDeps): Route[] {
           lastUserMsg: (event === "userpromptsubmit" ? body.prompt ?? null : null) ?? sess?.first_user_msg ?? null,
           ptySessionId: ptyHint,
           at: Date.now(),
-          launchedVia: sess?.launched_via === "mobile" ? "mobile" : null,
+          launchedVia: asLaunchedVia(sess?.launched_via),
+          toolName: body.tool_name ?? null,
         });
+        deps.waiting?.apply(event, body);
         return json({ ok: true, sessions: sessionsTouched });
       },
     },
@@ -156,6 +162,20 @@ export function agentSessionsRoutes(deps: RouteDeps): Route[] {
         if (!deps.summarizer) return json({ status: "absent" });
         const body = (await ctx.request.json().catch(() => null)) as { force?: boolean } | null;
         return json(await deps.summarizer.request(ctx.params.sid!, { force: body?.force === true }));
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/agent-sessions\/([^/]+)\/waiting$/,
+      paramNames: ["sid"],
+      handler: (ctx) => {
+        const sid = ctx.params.sid!;
+        const entry = deps.liveSessions?.getEntry(sid);
+        return json({
+          state: entry?.state ?? null,
+          ptySessionId: entry && entry.endedAt === null ? entry.ptySessionId : null,
+          waiting: deps.waiting?.get(sid) ?? null,
+        });
       },
     },
     {
