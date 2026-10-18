@@ -12,6 +12,7 @@ import {
   getSessionDefaultShell,
   getAgentSessionsInstallHooks,
   getBbsConfig,
+  getMcpConfig,
 } from "./store/config";
 import { BbsClient } from "./bbs/client";
 import { BbsPublisher } from "./bbs/publisher";
@@ -22,7 +23,7 @@ import { defaultDockerProbe, defaultContainerDetailProbe } from "./scanner/docke
 import { defaultProcessProbe, defaultProcessDetailProbe } from "./scanner/processes";
 import { discoverRepos } from "./discovery";
 import { createLoop } from "./loop";
-import { startServer } from "./server";
+import { startServer, dispatchRoute, type Route } from "./server";
 import { projectRoutes } from "./routes/projects";
 import { configRoutes } from "./routes/config";
 import { discoverRoutes } from "./routes/discover";
@@ -68,6 +69,11 @@ import { augmentWithLifecycle } from "./lifecycle/augment";
 import { PER_PROJECT_TIMEOUT_MS } from "./scanner/types";
 import { getProjectByPath } from "./store/projects";
 import { lifecycleRoutes } from "./routes/lifecycle";
+import { CallbackDispatcher, isAllowedCallback } from "./sessions/callbacks";
+import { callbackRoutes } from "./routes/callbacks";
+import { mcpConfigRoutes } from "./routes/mcp-config";
+import { mcpRoutes } from "./routes/mcp";
+import { createApi } from "./mcp/api";
 
 mkdirSync(dataDir(), { recursive: true });
 mkdirSync(join(dataDir(), "logs"), { recursive: true });
@@ -79,10 +85,26 @@ const log = makeLogger();
 const probes = { git: probeGit, docker: defaultDockerProbe, processes: defaultProcessProbe };
 
 let bbsPublisher: BbsPublisher | undefined;
-const waiting = new WaitingTracker();
+// Sirdar callbacks: POST when a launched session starts waiting or ends.
+// describeSession is called lazily (after liveSessions / vault exist).
+const callbacks = new CallbackDispatcher({
+  db,
+  log,
+  describeSession: (sid) => {
+    const pid = liveSessions.getEntry(sid)?.projectId ?? vault.getSession(sid)?.project_id ?? null;
+    return { projectId: pid, projectName: pid ? projectNameById(pid) : null };
+  },
+});
+const waiting = new WaitingTracker({ onWait: (sid, info) => callbacks.onWaiting(sid, info) });
 const liveSessions = new LiveAgentSessions({
   dismissals: makeDismissalStore(db),
-  onChange: (c) => bbsPublisher?.notifyChange(c),
+  onChange: (c) => {
+    bbsPublisher?.notifyChange(c);
+    if (c.event === "sessionend" && c.agentSessionId) {
+      waiting.clear(c.agentSessionId);
+      callbacks.onEnded(c.agentSessionId);
+    }
+  },
 });
 
 const sessions = new SessionRegistry({
@@ -172,6 +194,7 @@ bbsPublisher = new BbsPublisher({
   log,
 });
 bbsPublisher.startHeartbeat();
+callbacks.start();
 
 const projectNameById = (id: string) => listVisibleProjects(db).find((p) => p.id === id)?.name ?? null;
 const projectsForRunner = () => listVisibleProjects(db).map((p) => ({ id: p.id, path: p.path }));
@@ -233,6 +256,7 @@ try {
 
 function shutdown(): void {
   try { summarizer.shutdown(); } catch { /* ignore */ }
+  try { callbacks.stop(); } catch { /* ignore */ }
 }
 process.on("SIGINT", () => { shutdown(); process.exit(0); });
 process.on("SIGTERM", () => { shutdown(); process.exit(0); });
@@ -269,45 +293,46 @@ installHooksIfEnabled();
 // Initial scan (fire and forget) — backfills existing history.
 void scanAllProfiles("initial scan");
 
-startServer({
-  port,
-  db,
-  loop,
-  log,
-  staticDir,
-  sessions,
-  routes: [
-    ...projectRoutes(sessions, detector),
-    ...configRoutes({ claudeConfigDirs: configDirs }),
-    ...discoverRoutes({ runDiscover: (root) => discoverRepos(root) }),
-    ...healthRoutes({ dockerReachable: async () => true }),
-    ...caffeinateRoutes(caffeinate),
-    ...sessionRoutes(sessions, detector),
-    ...projectInfoRoutes({
-      processes: (path) => defaultProcessDetailProbe(path),
-      containers: (path) => defaultContainerDetailProbe(path),
-    }),
-    ...lifecycleRoutes({ registry: lifecycleRegistry, readConfig, readConfigResult, runCommand }),
-    ...projectCreateRoutes(),
-    ...projectFilesRoutes(),
-    ...projectGitRoutes(),
-    ...agentSessionsRoutes({
-      vault,
-      listProjects: () => listVisibleProjects(db).map((p) => ({ id: p.id, path: p.path })),
-      claudeConfigDirs: configDirs,
-      liveSessions,
-      projectName: (id) => listVisibleProjects(db).find((p) => p.id === id)?.name ?? null,
-      summarizer,
-      waiting,
-    }),
-    ...sessionsOverviewRoutes({ vault }),
-    ...phrasesRoutes({ store: phraseStore, builder: phraseBuilder }),
-    ...worktreeRoutes(),
-    ...projectTaskRoutes({ sessions, runGit: defaultRunGit, runGh: defaultRunGh }),
-    ...mobileRoutes({ driver, waiting, vault, liveSessions, listProjects: projectsForRunner, projectName: projectNameById }),
-    ...bbsRoutes({ client: bbsClient, publisher: bbsPublisher! }),
-  ],
-});
+const routes: Route[] = [
+  ...projectRoutes(sessions, detector),
+  ...configRoutes({ claudeConfigDirs: configDirs }),
+  ...discoverRoutes({ runDiscover: (root) => discoverRepos(root) }),
+  ...healthRoutes({ dockerReachable: async () => true }),
+  ...caffeinateRoutes(caffeinate),
+  ...sessionRoutes(sessions, detector),
+  ...projectInfoRoutes({
+    processes: (path) => defaultProcessDetailProbe(path),
+    containers: (path) => defaultContainerDetailProbe(path),
+  }),
+  ...lifecycleRoutes({ registry: lifecycleRegistry, readConfig, readConfigResult, runCommand }),
+  ...projectCreateRoutes(),
+  ...projectFilesRoutes(),
+  ...projectGitRoutes(),
+  ...agentSessionsRoutes({
+    vault,
+    listProjects: () => listVisibleProjects(db).map((p) => ({ id: p.id, path: p.path })),
+    claudeConfigDirs: configDirs,
+    liveSessions,
+    projectName: (id) => listVisibleProjects(db).find((p) => p.id === id)?.name ?? null,
+    summarizer,
+    waiting,
+  }),
+  ...sessionsOverviewRoutes({ vault }),
+  ...phrasesRoutes({ store: phraseStore, builder: phraseBuilder }),
+  ...worktreeRoutes(),
+  ...projectTaskRoutes({ sessions, runGit: defaultRunGit, runGh: defaultRunGh }),
+  ...mobileRoutes({ driver, waiting, vault, liveSessions, listProjects: projectsForRunner, projectName: projectNameById }),
+  ...bbsRoutes({ client: bbsClient, publisher: bbsPublisher! }),
+  ...callbackRoutes({ callbacks, waiting, liveSessions }),
+  ...mcpConfigRoutes(),
+];
+// The MCP tools call Forest's own routes in-process (see mcp/api.ts).
+routes.push(...mcpRoutes({
+  api: createApi((req) => dispatchRoute(routes, req, { db, loop, log })),
+  isCallbackAllowed: (url) => isAllowedCallback(url, getMcpConfig(db).callbackHosts),
+}));
+
+startServer({ port, db, loop, log, staticDir, sessions, routes });
 
 loop.start();
 log("info", "forest started", { port, staticDir });
