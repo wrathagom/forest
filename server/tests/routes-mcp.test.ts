@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { openDb } from "../src/store/db";
@@ -66,5 +67,19 @@ describe("/mcp", () => {
     const r = await c.callTool({ name: "list_projects", arguments: {} });
     expect((r as { isError?: boolean }).isError).toBeFalsy();
     await c.close();
+  });
+
+  test("each request's server is closed once its response is built", async () => {
+    const b = build();
+    const token = rotateMcpToken(b.db);
+    const close = spyOn(McpServer.prototype, "close");
+    try {
+      const r = await b.handle(post({ authorization: `Bearer ${token}` }));
+      expect(r.status).toBe(200);
+      expect((await r.json()).result.serverInfo.name).toBe("forest");
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      close.mockRestore();
+    }
   });
 });

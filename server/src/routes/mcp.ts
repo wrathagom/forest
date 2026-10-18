@@ -42,7 +42,13 @@ export function mcpRoutes(deps: ToolDeps): Route[] {
     const server = buildMcpServer(deps);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
-    return transport.handleRequest(ctx.request);
+    try {
+      // JSON response mode: the body is fully built by the time this resolves.
+      return await transport.handleRequest(ctx.request);
+    } finally {
+      await transport.close().catch(() => {});
+      await server.close().catch(() => {});
+    }
   };
   return (["POST", "GET", "DELETE"] as const).map((method) => ({ method, pattern: /^\/mcp$/, handler }));
 }
