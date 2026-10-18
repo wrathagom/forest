@@ -189,6 +189,27 @@ describe("AgentDriver.reply", () => {
     expect(b.sessions.created[0]!.args).toContain("acceptEdits"); // no recorded mode → fallback
   });
 
+  test("a finished Task whose worktree is gone is not revived in the main checkout", async () => {
+    const b = build();
+    const gone = join(b.projPath, ".worktrees", "fix-ci");
+    b.vault.upsertSession({ session_id: "task-1", agent: "claude", cwd: gone, last_activity: 1, project_id: "p1", source: "scan" });
+    await expect(b.driver.reply({ sessionId: "task-1", text: "carry on" })).rejects.toMatchObject({
+      code: "resume_failed", message: expect.stringContaining("worktree is gone"),
+    });
+    expect(b.relocations).toHaveLength(0);
+    expect(b.sessions.created).toHaveLength(0);
+  });
+
+  test("a Task session with no recorded mode resumes with bypassPermissions (how Tasks launch)", async () => {
+    const b = build();
+    const wt = join(b.projPath, ".worktrees", "fix-ci");
+    mkdirSync(wt, { recursive: true });
+    b.vault.upsertSession({ session_id: "task-2", agent: "claude", cwd: wt, last_activity: 1, project_id: "p1", source: "scan" });
+    await b.driver.reply({ sessionId: "task-2", text: "carry on" });
+    expect(b.sessions.created[0]!.cwd).toBe(wt);
+    expect(b.sessions.created[0]!.args).toEqual(["--resume", "task-2", "--permission-mode", "bypassPermissions", "--", "carry on"]);
+  });
+
   test("unknown session and empty text", async () => {
     const b = build();
     await expect(b.driver.reply({ sessionId: "ghost", text: "hi" })).rejects.toMatchObject({ code: "unknown_session" });

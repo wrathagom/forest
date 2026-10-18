@@ -206,7 +206,10 @@ export class AgentDriver {
     if (!row.project_id) throw new DriverError("unknown_project", "session isn't attached to a project");
     const project = this.deps.listProjects().find((p) => p.id === row.project_id);
     let cwd = row.cwd;
+    const inTaskWorktree = row.cwd.includes("/.worktrees/");
     if (!existsSync(cwd)) {
+      // A Task's work lived in its worktree: reviving it in the main checkout would run it in the wrong tree.
+      if (inTaskWorktree) throw new DriverError("resume_failed", "this Task's worktree is gone — start a new session or task");
       if (!project) throw new DriverError("unknown_project", `unknown project: ${row.project_id}`);
       try {
         this.deps.relocate({ sessionId, fromCwd: row.cwd, toCwd: project.path, profile: row.profile });
@@ -219,7 +222,7 @@ export class AgentDriver {
       cwd = project.path;
     }
     const mode: PermissionMode = (PERMISSION_MODES as readonly string[]).includes(row.permission_mode ?? "")
-      ? (row.permission_mode as PermissionMode) : "acceptEdits";
+      ? (row.permission_mode as PermissionMode) : inTaskWorktree ? "bypassPermissions" : "acceptEdits"; // Tasks launch with bypassPermissions
     const pty = this.spawn({
       projectId: row.project_id, cwd,
       command: this.claudeBin,
