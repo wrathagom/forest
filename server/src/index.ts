@@ -102,7 +102,7 @@ const liveSessions = new LiveAgentSessions({
     bbsPublisher?.notifyChange(c);
     if (c.event === "sessionend" && c.agentSessionId) {
       waiting.clear(c.agentSessionId);
-      callbacks.onEnded(c.agentSessionId);
+      callbacks.onEnded(c.agentSessionId, liveSessions.getEntry(c.agentSessionId)?.ptySessionId ?? null);
     }
   },
 });

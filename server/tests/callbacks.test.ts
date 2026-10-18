@@ -130,20 +130,31 @@ describe("CallbackDispatcher", () => {
   test("session.ended", async () => {
     const b = build();
     b.d.register("s1", "http://localhost:3000/hook", "ctx");
-    b.d.onEnded("s1");
+    b.d.onEnded("s1", "pty1");
     await b.d.tick();
-    expect(b.calls[0]!.body).toEqual({ event: "session.ended", waitId: "s1:ended:1000000", sessionId: "s1", projectId: "p1", projectName: "proj", context: "ctx" });
+    expect(b.calls[0]!.body).toEqual({ event: "session.ended", waitId: "s1:ended:pty1", sessionId: "s1", projectId: "p1", projectName: "proj", context: "ctx" });
   });
 
-  test("a resumed session that ends again sends a second session.ended", async () => {
+  test("a duplicate sessionend for the same PTY run delivers once", async () => {
     const b = build();
     b.d.register("s1", "http://localhost:3000/hook", null);
-    b.d.onEnded("s1");
+    b.d.onEnded("s1", "pty1");
     await b.d.tick();
     b.advance(60_000);
-    b.d.onEnded("s1");
+    b.d.onEnded("s1", "pty1");
     await b.d.tick();
-    expect(b.calls.map((c) => c.body.event)).toEqual(["session.ended", "session.ended"]);
+    expect(b.calls.map((c) => c.body.event)).toEqual(["session.ended"]);
+  });
+
+  test("a resumed session that ends again (new PTY run) sends a second session.ended", async () => {
+    const b = build();
+    b.d.register("s1", "http://localhost:3000/hook", null);
+    b.d.onEnded("s1", "pty1");
+    await b.d.tick();
+    b.advance(60_000);
+    b.d.onEnded("s1", "pty2");
+    await b.d.tick();
+    expect(b.calls.map((c) => c.body.waitId)).toEqual(["s1:ended:pty1", "s1:ended:pty2"]);
   });
 
   test("callbacks are sent with redirect: error", async () => {

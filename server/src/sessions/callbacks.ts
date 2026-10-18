@@ -101,13 +101,13 @@ export class CallbackDispatcher {
     });
   }
 
-  onEnded(sessionId: string): void {
+  onEnded(sessionId: string, runId: string | null): void {
     const cb = this.lookup(sessionId);
     if (!cb) return;
     const s = this.deps.describeSession(sessionId);
-    // Timestamped: a session resumed after it ended can end again, and each
-    // exit is its own event (a constant id would be INSERT-OR-IGNOREd).
-    const waitId = `${sessionId}:ended:${this.now()}`;
+    // Keyed by PTY run: a duplicate sessionend for one exit dedupes, while a
+    // resumed session that exits again (new PTY run) is its own event.
+    const waitId = `${sessionId}:ended:${runId ?? "0"}`;
     this.enqueue(waitId, sessionId, cb.url, {
       event: "session.ended", waitId, sessionId, projectId: s.projectId, projectName: s.projectName, context: cb.context,
     });
