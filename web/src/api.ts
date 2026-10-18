@@ -929,3 +929,29 @@ export async function requestSessionSummary(
     "session summary",
   );
 }
+
+export type McpConfigView = {
+  enabled: boolean;
+  tokenHint: string | null;
+  callbackHosts: string[];
+  allowedOrigins: string[];
+};
+
+export async function fetchMcpConfig(): Promise<McpConfigView> {
+  return unwrap(await fetch("/api/mcp/config"), "mcp config");
+}
+
+export async function saveMcpConfig(patch: { callbackHosts?: string[]; allowedOrigins?: string[] }): Promise<void> {
+  await unwrap(
+    await fetch("/api/mcp/config", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) }),
+    "save mcp config",
+  );
+}
+
+export async function rotateMcpToken(): Promise<{ token: string }> {
+  return unwrap(await fetch("/api/mcp/token", { method: "POST" }), "rotate mcp token");
+}
+
+export async function disableMcp(): Promise<void> {
+  await unwrap(await fetch("/api/mcp/token", { method: "DELETE" }), "disable mcp");
+}

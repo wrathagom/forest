@@ -35,6 +35,10 @@ vi.mock("../src/api", () => ({
   saveBbsConfig: vi.fn(async () => ({ ok: true })),
   provisionBbs: vi.fn(async () => ({ ok: true })),
   testBbs: vi.fn(async () => ({ ok: true })),
+  fetchMcpConfig: vi.fn(async () => ({ enabled: false, tokenHint: null, callbackHosts: [], allowedOrigins: [] })),
+  saveMcpConfig: vi.fn(),
+  rotateMcpToken: vi.fn(),
+  disableMcp: vi.fn(),
 }));
 
 const refetchProjects = vi.fn();
