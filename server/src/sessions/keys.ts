@@ -18,6 +18,15 @@ export function sanitizeReplyText(text: string): string {
     .trim();
 }
 
+/**
+ * Claude Code's input box runs a line starting with `!` as a shell command, `/`
+ * as a slash command and `#` as a memory note, whatever the permission mode.
+ */
+export const COMMAND_PREFIX_ERROR = "replies can't start with '!', '/' or '#' — those run shell, slash or memory commands";
+export function startsWithCommand(text: string): boolean {
+  return /^[!\/#]/.test(text);
+}
+
 export type MenuAnswers = Record<string, string | string[]>;
 
 /**
@@ -51,6 +60,7 @@ export function menuKeySequence(questions: MenuQuestion[], answers: MenuAnswers)
       } else {
         const text = sanitizeReplyText(label).replace(/\n+/g, " ");
         if (!text) throw new Error(`empty answer for "${q.question}"`);
+        if (startsWithCommand(text)) throw new Error(`"${q.question}": ${COMMAND_PREFIX_ERROR}`);
         keys.push(String(q.options.length + 1), text, KEY_ENTER);
       }
     } else {

@@ -5,12 +5,16 @@ import type { LiveAgentSessions, LaunchedVia } from "./live";
 import { asLaunchedVia } from "./live";
 import type { WaitingTracker } from "./waiting";
 import { classifyCwd } from "./scanner";
-import { sanitizeReplyText, menuKeySequence, KEY_ENTER, type MenuAnswers } from "./keys";
+import {
+  sanitizeReplyText, menuKeySequence, startsWithCommand, COMMAND_PREFIX_ERROR, KEY_ENTER, type MenuAnswers,
+} from "./keys";
 
 export type PermissionMode = "plan" | "acceptEdits" | "bypassPermissions";
 export const PERMISSION_MODES: readonly PermissionMode[] = ["plan", "acceptEdits", "bypassPermissions"];
 
-export type DriverErrorCode = "unknown_project" | "unknown_session" | "busy" | "wrong_kind" | "bad_input";
+export type DriverErrorCode =
+  | "unknown_project" | "unknown_session" | "busy" | "wrong_kind" | "bad_input"
+  | "unavailable" | "resume_failed";
 
 export class DriverError extends Error {
   constructor(readonly code: DriverErrorCode, message: string) {
@@ -32,7 +36,7 @@ export type DriverDeps = {
   sessions: DriverSessionHost;
   vault: Pick<Vault, "upsertSession" | "getSession">;
   liveSessions: Pick<LiveAgentSessions, "getEntry" | "noteLaunched">;
-  waiting: Pick<WaitingTracker, "get">;
+  waiting: Pick<WaitingTracker, "get" | "isStarting">;
   listProjects: () => Array<{ id: string; path: string }>;
   projectName: (id: string) => string | null;
   /** Copy a transcript so `claude --resume` finds it from `toCwd` (relocateTranscript). */
@@ -56,6 +60,8 @@ export class AgentDriver {
   private readonly keyDelayMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly locks = new Map<string, Promise<unknown>>();
+  /** waitIds already answered: a second answer to one episode would land as garbage in the prompt box. */
+  private readonly answered = new Set<string>();
 
   constructor(private readonly deps: DriverDeps) {
     this.claudeBin = deps.claudeBin ?? "claude";
@@ -72,11 +78,12 @@ export class AgentDriver {
     if (!project) throw new DriverError("unknown_project", `unknown project: ${input.projectId}`);
     const sessionId = randomUUID();
     // Spawn first: if the PTY can't start (session limit), nothing is recorded.
-    const pty = this.deps.sessions.create({
+    // `--` so a prompt like "--dangerously-skip-permissions" is the prompt, not a flag.
+    const pty = this.spawn({
       projectId: project.id,
       cwd: project.path,
       command: this.claudeBin,
-      args: ["--session-id", sessionId, "--permission-mode", input.permissionMode, prompt],
+      args: ["--session-id", sessionId, "--permission-mode", input.permissionMode, "--", prompt],
       cols: COLS, rows: ROWS,
       launcher: { id: input.launchedVia, agent: "claude" },
     });
@@ -96,22 +103,34 @@ export class AgentDriver {
     return { sessionId, ptySessionId: pty.id };
   }
 
-  async reply(input: { sessionId: string; text: string }): Promise<{ delivered: true; resumed: boolean; ptySessionId: string }> {
+  /**
+   * `allowCommands` lets a reply start with `!`, `/` or `#` (shell, slash, memory
+   * commands). Only a human on the phone sets it; the MCP never does.
+   */
+  async reply(input: { sessionId: string; text: string; allowCommands?: boolean }): Promise<{
+    delivered: true; resumed: boolean; ptySessionId: string;
+  }> {
     const text = sanitizeReplyText(input.text);
     if (!text) throw new DriverError("bad_input", "text is required");
+    if (!input.allowCommands && startsWithCommand(text)) throw new DriverError("bad_input", COMMAND_PREFIX_ERROR);
     const live = this.livePty(input.sessionId);
     if (live) {
       const { entry, pty } = live;
+      this.assertNotStarting(input.sessionId);
       if (entry.state !== "waiting") throw new DriverError("busy", "session is busy — reply once it's waiting on you");
       const w = this.deps.waiting.get(input.sessionId);
       if (w?.reason === "menu") throw new DriverError("wrong_kind", "session is showing a menu — use answer_choice");
       if (w?.reason === "permission") {
         throw new DriverError("wrong_kind", "session is asking for permission — approve it in the Forest terminal or on mobile");
       }
+      // No WaitInfo (e.g. Forest restarted mid-wait): nothing to dedupe against, just serialize.
+      const waitId = w?.waitId ?? null;
       await this.withLock(input.sessionId, async () => {
+        if (waitId) this.assertUnanswered(input.sessionId, waitId);
         pty.pty.write(text);
         await this.sleep(this.keyDelayMs);
         pty.pty.write(KEY_ENTER);
+        if (waitId) this.answered.add(waitId);
       });
       return { delivered: true, resumed: false, ptySessionId: entry.ptySessionId! };
     }
@@ -120,6 +139,7 @@ export class AgentDriver {
 
   async answerChoice(input: { sessionId: string; answers: MenuAnswers }): Promise<{ delivered: true }> {
     const live = this.livePty(input.sessionId);
+    if (live) this.assertNotStarting(input.sessionId);
     const w = this.deps.waiting.get(input.sessionId);
     if (!live || live.entry.state !== "waiting" || w?.reason !== "menu" || !w.questions) {
       throw new DriverError("wrong_kind", "session isn't showing a menu — use reply_to_session");
@@ -130,11 +150,14 @@ export class AgentDriver {
     } catch (err) {
       throw new DriverError("bad_input", (err as Error).message);
     }
+    const waitId = w.waitId;
     await this.withLock(input.sessionId, async () => {
+      this.assertUnanswered(input.sessionId, waitId);
       for (const k of keys) {
         live.pty.pty.write(k);
         await this.sleep(this.keyDelayMs);
       }
+      this.answered.add(waitId);
     });
     return { delivered: true };
   }
@@ -147,28 +170,60 @@ export class AgentDriver {
     return pty ? { entry, pty } : null;
   }
 
+  private assertNotStarting(sessionId: string): void {
+    if (this.deps.waiting.isStarting(sessionId)) {
+      throw new DriverError("busy", "session is starting — try again in a moment");
+    }
+  }
+
+  /** Under the lock: the episode checked before queueing is still current and nobody answered it yet. */
+  private assertUnanswered(sessionId: string, waitId: string): void {
+    if (this.deps.waiting.get(sessionId)?.waitId !== waitId || this.answered.has(waitId)) {
+      throw new DriverError("busy", "already answered — wait for the session to ask again");
+    }
+  }
+
+  private spawn(input: Parameters<DriverSessionHost["create"]>[0]): { id: string } {
+    try {
+      return this.deps.sessions.create(input);
+    } catch (err) {
+      throw new DriverError("unavailable", `couldn't start claude: ${(err as Error).message}`);
+    }
+  }
+
   /** No live PTY: reopen the session in a new PTY with the reply as its first prompt. */
   private resumeWith(sessionId: string, text: string): { delivered: true; resumed: true; ptySessionId: string } {
     const row = this.deps.vault.getSession(sessionId);
     if (!row) throw new DriverError("unknown_session", `unknown session: ${sessionId}`);
     const entry = this.deps.liveSessions.getEntry(sessionId);
-    if (entry && entry.endedAt === null && entry.state === "working") {
-      throw new DriverError("busy", "session is busy — reply once it's waiting on you");
+    if (entry && entry.endedAt === null) {
+      if (entry.state === "working") throw new DriverError("busy", "session is busy — reply once it's waiting on you");
+      // Live with no Forest PTY: someone's terminal owns it; a resume would start a second process.
+      if (!entry.ptySessionId && entry.state !== "stale") {
+        throw new DriverError("busy", "session is running in a terminal outside Forest — reply there");
+      }
     }
     if (!row.project_id) throw new DriverError("unknown_project", "session isn't attached to a project");
     const project = this.deps.listProjects().find((p) => p.id === row.project_id);
     let cwd = row.cwd;
     if (!existsSync(cwd)) {
       if (!project) throw new DriverError("unknown_project", `unknown project: ${row.project_id}`);
-      this.deps.relocate({ sessionId, fromCwd: row.cwd, toCwd: project.path, profile: row.profile });
+      try {
+        this.deps.relocate({ sessionId, fromCwd: row.cwd, toCwd: project.path, profile: row.profile });
+      } catch (err) {
+        throw new DriverError(
+          "resume_failed",
+          `couldn't resume: the session's folder is gone and its transcript couldn't be moved (${(err as Error).message}) — start a new session instead`,
+        );
+      }
       cwd = project.path;
     }
     const mode: PermissionMode = (PERMISSION_MODES as readonly string[]).includes(row.permission_mode ?? "")
       ? (row.permission_mode as PermissionMode) : "acceptEdits";
-    const pty = this.deps.sessions.create({
+    const pty = this.spawn({
       projectId: row.project_id, cwd,
       command: this.claudeBin,
-      args: ["--resume", sessionId, "--permission-mode", mode, text],
+      args: ["--resume", sessionId, "--permission-mode", mode, "--", text],
       cols: COLS, rows: ROWS,
       launcher: { id: "resume", agent: "claude" },
     });

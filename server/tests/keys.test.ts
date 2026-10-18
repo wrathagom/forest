@@ -44,5 +44,8 @@ describe("menuKeySequence (keys verified against Claude Code v2.1.302)", () => {
     expect(() => menuKeySequence(single, { "Pick a color": ["Red", "Blue"] })).toThrow(/exactly one/);
     expect(() => menuKeySequence(multi, { "Pick toppings": ["Anchovy"] })).toThrow(/not an option/);
     expect(() => menuKeySequence(multi, { "Pick toppings": [] })).toThrow(/at least one/);
+    for (const t of ["!ls", "/compact", "#note", "  /model"]) {
+      expect(() => menuKeySequence(single, { "Pick a color": t })).toThrow(/can't start with/);
+    }
   });
 });
