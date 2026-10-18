@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { installHooks } from "../src/sessions/hook-installer";
@@ -80,7 +80,7 @@ describe("installHooks", () => {
     const group = (settings.hooks.PreToolUse as Array<{ matcher?: string; hooks: Array<{ command: string }> }>).find(
       (g) => g.hooks.some((h) => h.command.includes("forest-ingest")),
     );
-    expect(group?.matcher).toBe("Task");
+    expect(group?.matcher).toBe("Task|AskUserQuestion");
     expect(group?.hooks[0]?.command).toContain("pretooluse");
   });
 
@@ -98,7 +98,7 @@ describe("installHooks", () => {
     const groups = settings.hooks.PreToolUse as Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
     expect(groups).toHaveLength(2);
     expect(groups.find((g) => g.matcher === "Bash")?.hooks[0]?.command).toBe("/usr/local/bin/lint");
-    expect(groups.find((g) => g.matcher === "Task")?.hooks[0]?.command).toContain("forest-ingest");
+    expect(groups.find((g) => g.matcher === "Task|AskUserQuestion")?.hooks[0]?.command).toContain("forest-ingest");
   });
 
   test("the shim forwards the X-Forest-Pty header", () => {
@@ -156,5 +156,23 @@ describe("installHooks", () => {
         .flatMap((g) => g.hooks).map((h) => h.command);
       expect(cmds.some((c: string) => c.includes("forest-ingest"))).toBe(true);
     }
+  });
+
+  test("upgrades an existing forest PreToolUse group's matcher in place (no duplicate)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forest-hooks-upgrade-"));
+    const claudeDir = join(dir, ".claude");
+    mkdirSync(claudeDir, { recursive: true });
+    const shim = join(dir, "data", "bin", "forest-ingest");
+    writeFileSync(
+      join(claudeDir, "settings.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Task", hooks: [{ type: "command", command: `${shim} pretooluse` }] }] } }),
+    );
+    installHooks({ dataDir: join(dir, "data"), configDirs: [{ path: claudeDir, profile: "default" }], port: 52810 });
+    const settings = JSON.parse(readFileSync(join(claudeDir, "settings.json"), "utf8"));
+    const groups = settings.hooks.PreToolUse as Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
+    const ours = groups.filter((g) => g.hooks.some((h) => h.command.endsWith("forest-ingest pretooluse")));
+    expect(ours).toHaveLength(1);
+    expect(ours[0]!.matcher).toBe("Task|AskUserQuestion");
+    rmSync(dir, { recursive: true, force: true });
   });
 });

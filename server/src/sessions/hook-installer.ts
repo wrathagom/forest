@@ -24,7 +24,9 @@ const MANAGED_HOOKS: ReadonlyArray<readonly [event: string, arg: string, matcher
   ["Notification", "notification"],
   // Subagent dispatch — keeps the parent session showing `working` (not a stale
   // `waiting` from an earlier Notification) while a Task subagent runs.
-  ["PreToolUse", "pretooluse", "Task"],
+  // AskUserQuestion — the only signal that a multiple-choice menu is open (no
+  // Notification fires when it opens); carries the questions and options.
+  ["PreToolUse", "pretooluse", "Task|AskUserQuestion"],
   // Every tool completion — a session heartbeat. Unmatched, so it also fires the
   // moment you answer an AskUserQuestion (that tool completing), which is otherwise
   // invisible to Forest and leaves the chip falsely `waiting`/`stale`.
@@ -66,19 +68,24 @@ function mergeHooksInto(claudeDir: string, shimPath: string): string {
   for (const [event, arg, matcher] of MANAGED_HOOKS) {
     const ourCmd = `${shimPath} ${arg}`;
     const groups = hooks[event] ?? [];
-    const installed = groups.some((g) => g.hooks.some((h) => h.command === ourCmd));
-    if (!installed) {
-      if (matcher !== undefined) {
-        // matched hooks (e.g. PreToolUse) get their own group so we don't run our
-        // command against whatever matcher the user's existing group carries.
-        groups.push({ matcher, hooks: [{ type: "command", command: ourCmd }] });
-      } else if (groups.length === 0) {
-        groups.push({ hooks: [{ type: "command", command: ourCmd }] });
-      } else {
-        groups[0]!.hooks.push({ type: "command", command: ourCmd });
-      }
+    const ours = groups.find((g) => g.hooks.some((h) => h.command === ourCmd));
+    if (ours) {
+      // Already installed. A matched hook may predate a matcher change (e.g. `Task`
+      // → `Task|AskUserQuestion`): upgrade our own group in place.
+      if (matcher !== undefined && ours.matcher !== matcher) ours.matcher = matcher;
       hooks[event] = groups;
+      continue;
     }
+    if (matcher !== undefined) {
+      // matched hooks (e.g. PreToolUse) get their own group so we don't run our
+      // command against whatever matcher the user's existing group carries.
+      groups.push({ matcher, hooks: [{ type: "command", command: ourCmd }] });
+    } else if (groups.length === 0) {
+      groups.push({ hooks: [{ type: "command", command: ourCmd }] });
+    } else {
+      groups[0]!.hooks.push({ type: "command", command: ourCmd });
+    }
+    hooks[event] = groups;
   }
   settings.hooks = hooks;
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
