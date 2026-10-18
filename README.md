@@ -78,8 +78,41 @@ Click any project card to open its detail page, which has:
 
 Visit `/m` from a phone (over your private mesh) for a terminal-free surface: a
 list of waiting / working / recent agent sessions, a per-session reply box, and a
-"new run" form that launches a headless agent in a project. The same
+"new run" form that starts an agent in a Forest terminal (open it on the desktop
+any time). Multiple-choice questions show as tap-to-pick buttons. The same
 localhost / private-mesh-only boundary applies — there is no auth here either.
+
+### MCP server (`/mcp`)
+
+Forest exposes an MCP endpoint so an agent system (built for Sirdar) can see your
+projects and hand work to Claude Code sessions Forest runs. Everything it starts
+is a normal Forest terminal tab you can open and take over.
+
+**Setup.** In Settings → Integrations → MCP, click Generate token (it is shown
+once). In the MCP client, add an HTTP server at `http://<forest-host>:52810/mcp`
+with the header `Authorization: Bearer <token>`.
+
+**Callbacks.** Add the client's callback host (bare `host:port`, e.g.
+`localhost:3000`) under Callback hosts, then pass `callbackUrl` and `context` to
+`start_session` / `start_task`. Forest POSTs
+`{event: "session.waiting", waitId, sessionId, projectId, projectName, reason, prompt, questions?, context}`
+when a session starts waiting (`reason` is `idle`, `menu`, `permission` or
+`other`), and `{event: "session.ended", ...}` when its terminal exits. Dedupe on
+`waitId`; delivery retries after 1s, 5s, 30s and 2m, then gives up.
+
+**Tools.**
+- Read: `list_projects`, `get_project`, `git_log`, `git_show_commit`,
+  `list_sessions`, `get_session`, `list_tasks`, `get_task`.
+- Write: `start_session` (defaults to `plan` mode), `start_task` (worktree +
+  branch), `reply_to_session`, `answer_choice`, `mark_session_done`,
+  `complete_task`, `lifecycle_start`, `lifecycle_stop`.
+
+Read-only tools carry `readOnlyHint`; everything else doesn't, so a client can
+require approval for them.
+
+**Security.** Unlike the rest of Forest, `/mcp` requires the token and rejects
+browser `Origin`s that aren't allowlisted. Replies sent via MCP can't start with
+`!`, `/` or `#`. It is still meant for localhost / a private mesh only.
 
 ### Settings
 
