@@ -44,6 +44,14 @@ describe("WaitingTracker", () => {
     expect(t.get(SID)!.prompt).toBe("Should I migrate the existing rows or start fresh?");
   });
 
+  test("Notification idle_prompt then Stop for the same turn is still one episode", () => {
+    const { t, fired } = tracker();
+    t.apply("notification", notificationIdle, 100);
+    t.apply("stop", stopIdle, 200);
+    expect(fired).toHaveLength(1);
+    expect(t.get(SID)!.prompt).toBe("Should I migrate the existing rows or start fresh?");
+  });
+
   test("PreToolUse AskUserQuestion → menu with questions", () => {
     const { t, fired } = tracker();
     t.apply("pretooluse", preToolUseSingle, 100);
@@ -98,6 +106,32 @@ describe("WaitingTracker", () => {
     t.apply("posttooluse", postToolUseAnswered, 200);
     t.apply("stop", { ...stopIdle, prompt_id: preToolUseSingle.prompt_id }, 300);
     expect(fired.map((f) => f.info.reason)).toEqual(["menu", "idle"]);
+  });
+
+  test("a second permission prompt in the same turn is a new episode with a new waitId", () => {
+    const { t, fired } = tracker();
+    t.apply("notification", notificationMenuOpen, 100);
+    t.apply("posttooluse", postToolUseAnswered, 200);
+    t.apply("notification", notificationMenuOpen, 300);
+    expect(fired).toHaveLength(2);
+    expect(fired[0]!.info.waitId).not.toBe(fired[1]!.info.waitId);
+  });
+
+  test("a permission prompt re-reported within the same episode still dedupes", () => {
+    const { t, fired } = tracker();
+    t.apply("notification", notificationMenuOpen, 100);
+    t.apply("notification", notificationMenuOpen, 200);
+    expect(fired).toHaveLength(1);
+  });
+
+  test("SessionStart marks the session starting until any other event", () => {
+    const { t } = tracker();
+    expect(t.isStarting(SID)).toBe(false);
+    t.apply("sessionstart", { session_id: SID }, 100);
+    expect(t.isStarting(SID)).toBe(true);
+    expect(t.get(SID)).toBeNull();
+    t.apply("userpromptsubmit", { session_id: SID }, 200);
+    expect(t.isStarting(SID)).toBe(false);
   });
 
   test("payload without session_id is ignored; an observer that throws doesn't break apply", () => {

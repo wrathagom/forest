@@ -7,6 +7,8 @@
  *
  * Each waiting episode has a `waitId` built from the hook's `prompt_id` (or the
  * menu's `tool_use_id`) plus the reason, so it is stable across Forest restarts.
+ * `prompt_id` is constant for a whole user turn, so Notification episodes also
+ * carry a per-turn counter: two permission prompts in one turn get two waitIds.
  */
 
 export type WaitReason = "idle" | "menu" | "permission" | "other";
@@ -76,6 +78,12 @@ export type WaitingDeps = {
 
 export class WaitingTracker {
   private readonly current = new Map<string, WaitInfo>();
+  /** The prompt_id the current episode came from, to tell a re-report from a new episode. */
+  private readonly currentPromptId = new Map<string, string | undefined>();
+  /** Notification episodes seen per session per prompt_id. Dropped on SessionEnd. */
+  private readonly notificationCounts = new Map<string, Map<string, number>>();
+  /** Sessions between SessionStart and their next event: not yet ready for input. */
+  private readonly starting = new Set<string>();
 
   constructor(private readonly deps: WaitingDeps = {}) {}
 
@@ -83,18 +91,25 @@ export class WaitingTracker {
     return this.current.get(sessionId) ?? null;
   }
 
+  /** True between SessionStart and the session's next hook: typing now would race startup. */
+  isStarting(sessionId: string): boolean {
+    return this.starting.has(sessionId);
+  }
+
   clear(sessionId: string): void {
     this.current.delete(sessionId);
+    this.currentPromptId.delete(sessionId);
   }
 
   /** `event` is the lowercased hook name the shim sends (stop, notification, pretooluse, …). */
   apply(event: string, p: HookPayload, at: number = Date.now()): void {
     const sid = p.session_id;
     if (!sid) return;
+    if (event !== "sessionstart") this.starting.delete(sid);
     switch (event) {
       case "pretooluse":
         if (p.tool_name === "AskUserQuestion") {
-          this.set(sid, { reason: "menu", key: p.tool_use_id, prompt: null, questions: parseQuestions(p.tool_input) }, at);
+          this.set(sid, { reason: "menu", key: p.tool_use_id, promptId: p.prompt_id, prompt: null, questions: parseQuestions(p.tool_input) }, at);
         } else {
           this.clear(sid); // a Task subagent etc. — the agent is working
         }
@@ -103,17 +118,45 @@ export class WaitingTracker {
         const reason = NOTIFICATION_REASONS[p.notification_type ?? ""];
         if (!reason) return;
         // An open AskUserQuestion menu fires `permission_prompt` after ~10s. It is still a menu.
-        if (this.current.get(sid)?.reason === "menu") return;
-        this.set(sid, { reason, key: p.prompt_id, prompt: p.message ?? null, questions: null }, at);
+        const prev = this.current.get(sid);
+        if (prev?.reason === "menu") return;
+        const pid = p.prompt_id;
+        if (pid && prev?.reason === reason && this.currentPromptId.get(sid) === pid) {
+          // Same episode re-reported (Stop, then Notification idle_prompt): keep the richer prompt.
+          this.current.set(sid, { ...prev, prompt: prev.prompt ?? p.message ?? null });
+          return;
+        }
+        let key: string | undefined;
+        if (pid) {
+          const counts = this.notificationCounts.get(sid) ?? new Map<string, number>();
+          const n = (counts.get(pid) ?? 0) + 1;
+          counts.set(pid, n);
+          this.notificationCounts.set(sid, counts);
+          key = `${pid}:${n}`;
+        }
+        this.set(sid, { reason, key, promptId: pid, prompt: p.message ?? null, questions: null }, at);
         return;
       }
-      case "stop":
-        this.set(sid, { reason: "idle", key: p.prompt_id, prompt: p.last_assistant_message ?? null, questions: null }, at);
+      case "stop": {
+        const prev = this.current.get(sid);
+        if (p.prompt_id && prev?.reason === "idle" && this.currentPromptId.get(sid) === p.prompt_id) {
+          // idle_prompt arrived first for this turn: same episode, take Stop's richer prompt.
+          this.current.set(sid, { ...prev, prompt: p.last_assistant_message ?? prev.prompt });
+          return;
+        }
+        this.set(sid, { reason: "idle", key: p.prompt_id, promptId: p.prompt_id, prompt: p.last_assistant_message ?? null, questions: null }, at);
+        return;
+      }
+      case "sessionstart":
+        this.clear(sid);
+        this.starting.add(sid);
+        return;
+      case "sessionend":
+        this.clear(sid);
+        this.notificationCounts.delete(sid);
         return;
       case "posttooluse":
       case "userpromptsubmit":
-      case "sessionstart":
-      case "sessionend":
         this.clear(sid);
         return;
       default:
@@ -123,7 +166,10 @@ export class WaitingTracker {
 
   private set(
     sid: string,
-    next: { reason: WaitReason; key: string | undefined; prompt: string | null; questions: MenuQuestion[] | null },
+    next: {
+      reason: WaitReason; key: string | undefined; promptId: string | undefined;
+      prompt: string | null; questions: MenuQuestion[] | null;
+    },
     at: number,
   ): void {
     const waitId = `${sid}:${next.key ?? at}:${next.reason}`;
@@ -135,6 +181,7 @@ export class WaitingTracker {
     }
     const info: WaitInfo = { waitId, reason: next.reason, prompt: next.prompt, questions: next.questions, at };
     this.current.set(sid, info);
+    this.currentPromptId.set(sid, next.promptId);
     try {
       this.deps.onWait?.(sid, info);
     } catch {
