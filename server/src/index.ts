@@ -44,7 +44,9 @@ import { scanCodexSessions } from "./sessions/codex-scanner";
 import { discoverClaudeConfigDirs } from "./sessions/config-dirs";
 import { LiveAgentSessions } from "./sessions/live";
 import { makeDismissalStore } from "./store/dismissals";
-import { AgentRunner } from "./sessions/runner";
+import { AgentDriver } from "./sessions/driver";
+import { WaitingTracker } from "./sessions/waiting";
+import { relocateTranscript } from "./sessions/transcript-relocate";
 import { SessionSummarizer } from "./sessions/summarizer";
 import { agentSessionsRoutes } from "./routes/agent-sessions";
 import { sessionsOverviewRoutes } from "./routes/sessions-overview";
@@ -77,6 +79,7 @@ const log = makeLogger();
 const probes = { git: probeGit, docker: defaultDockerProbe, processes: defaultProcessProbe };
 
 let bbsPublisher: BbsPublisher | undefined;
+const waiting = new WaitingTracker();
 const liveSessions = new LiveAgentSessions({
   dismissals: makeDismissalStore(db),
   onChange: (c) => bbsPublisher?.notifyChange(c),
@@ -201,19 +204,14 @@ setInterval(() => {
   }
 }, 3_000);
 
-const runner = new AgentRunner({
+const driver = new AgentDriver({
+  sessions,
   vault,
   liveSessions,
+  waiting,
   listProjects: projectsForRunner,
   projectName: projectNameById,
-  ptyWriterFor: (agentSessionId) => {
-    const entry = liveSessions.getEntry(agentSessionId);
-    if (!entry || entry.endedAt !== null || entry.state !== "waiting" || !entry.ptySessionId) return null;
-    const s = sessions.get(entry.ptySessionId);
-    if (!s) return null;
-    return (data) => s.pty.write(data);
-  },
-  log,
+  relocate: (input) => { relocateTranscript({ configDirs: configDirs() }, input); },
 });
 
 const summarizer = new SessionSummarizer({
@@ -234,7 +232,6 @@ try {
 }
 
 function shutdown(): void {
-  try { runner.shutdown(); } catch { /* ignore */ }
   try { summarizer.shutdown(); } catch { /* ignore */ }
 }
 process.on("SIGINT", () => { shutdown(); process.exit(0); });
@@ -301,12 +298,13 @@ startServer({
       liveSessions,
       projectName: (id) => listVisibleProjects(db).find((p) => p.id === id)?.name ?? null,
       summarizer,
+      waiting,
     }),
     ...sessionsOverviewRoutes({ vault }),
     ...phrasesRoutes({ store: phraseStore, builder: phraseBuilder }),
     ...worktreeRoutes(),
     ...projectTaskRoutes({ sessions, runGit: defaultRunGit, runGh: defaultRunGh }),
-    ...mobileRoutes({ runner, vault, liveSessions, listProjects: projectsForRunner, projectName: projectNameById }),
+    ...mobileRoutes({ driver, waiting, vault, liveSessions, listProjects: projectsForRunner, projectName: projectNameById }),
     ...bbsRoutes({ client: bbsClient, publisher: bbsPublisher! }),
   ],
 });

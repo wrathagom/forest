@@ -1,12 +1,14 @@
-import { json, badRequest, notFound } from "../server";
+import { json, badRequest } from "../server";
 import type { Route } from "../server";
-import type { AgentRunner, PermissionMode } from "../sessions/runner";
-import { PERMISSION_MODES } from "../sessions/runner";
+import { DriverError, PERMISSION_MODES, type AgentDriver, type PermissionMode } from "../sessions/driver";
 import type { Vault, SessionRow } from "../sessions/vault";
-import type { LiveAgentSessions, LiveEntry } from "../sessions/live";
+import type { LiveAgentSessions, LiveEntry, LaunchedVia } from "../sessions/live";
+import { asLaunchedVia } from "../sessions/live";
+import type { WaitingTracker, WaitInfo } from "../sessions/waiting";
 
 export type MobileRoutesDeps = {
-  runner: AgentRunner;
+  driver: Pick<AgentDriver, "launch" | "reply" | "answerChoice">;
+  waiting: Pick<WaitingTracker, "get">;
   vault: Vault;
   liveSessions: LiveAgentSessions;
   listProjects: () => Array<{ id: string; path: string }>;
@@ -21,12 +23,24 @@ export type MobileListItem = {
   snippet: string | null;
   state: "working" | "waiting" | "done";
   lastActivity: number;
-  launchedVia: "mobile" | null;
+  launchedVia: LaunchedVia | null;
   forestActionable: boolean;
+  /** why it is waiting, for live waiting sessions; null otherwise */
+  waiting: WaitInfo | null;
 };
 
 const NEEDS_YOU_MOBILE_WINDOW_MS = 6 * 3600_000;
 const isMobile = (v: unknown): v is "mobile" => v === "mobile";
+
+/** Map a driver failure onto HTTP: 404 unknown, 409 not-now, 400 bad input. */
+export function driverErrorResponse(err: unknown): Response {
+  if (err instanceof DriverError) {
+    const status = err.code === "unknown_project" || err.code === "unknown_session" ? 404
+      : err.code === "busy" || err.code === "wrong_kind" ? 409 : 400;
+    return json({ error: err.message, code: err.code }, { status });
+  }
+  return badRequest((err as Error).message);
+}
 
 export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
   const fromLive = (e: LiveEntry, state: "working" | "waiting"): MobileListItem => ({
@@ -37,8 +51,9 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
     snippet: deps.vault.lastAssistantText(e.agentSessionId),
     state,
     lastActivity: e.lastEventAt,
-    launchedVia: isMobile(e.launchedVia) ? "mobile" : null,
+    launchedVia: e.launchedVia,
     forestActionable: !!e.ptySessionId || isMobile(e.launchedVia),
+    waiting: state === "waiting" ? deps.waiting.get(e.agentSessionId) : null,
   });
   const fromVault = (s: SessionRow & { project_name: string | null }, state: "waiting" | "done"): MobileListItem => ({
     sessionId: s.session_id,
@@ -48,8 +63,9 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
     snippet: deps.vault.lastAssistantText(s.session_id),
     state,
     lastActivity: s.last_activity,
-    launchedVia: isMobile(s.launched_via) ? "mobile" : null,
+    launchedVia: asLaunchedVia(s.launched_via),
     forestActionable: true,
+    waiting: null,
   });
 
   return [
@@ -58,7 +74,7 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
       pattern: /^\/api\/agent-runs$/,
       handler: async (ctx) => {
         const body = (await ctx.request.json().catch(() => null)) as
-          | { projectId?: string; prompt?: string; permissionMode?: string } | null;
+          | { projectId?: string; prompt?: string; permissionMode?: string; launchedVia?: string } | null;
         if (!body || typeof body.projectId !== "string" || typeof body.prompt !== "string" || !body.prompt.trim()) {
           return badRequest("projectId and a non-empty prompt are required");
         }
@@ -68,12 +84,12 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
           return badRequest(`permissionMode must be one of: ${PERMISSION_MODES.join(", ")}`);
         }
         try {
-          const out = await deps.runner.launch({ projectId: body.projectId, prompt: body.prompt, permissionMode: mode as PermissionMode });
-          return json(out);
+          return json(deps.driver.launch({
+            projectId: body.projectId, prompt: body.prompt, permissionMode: mode as PermissionMode,
+            launchedVia: body.launchedVia === "mcp" ? "mcp" : "mobile",
+          }));
         } catch (err) {
-          const msg = (err as Error).message;
-          if (/unknown project/.test(msg)) return notFound();
-          return badRequest(msg);
+          return driverErrorResponse(err);
         }
       },
     },
@@ -85,12 +101,24 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
         const body = (await ctx.request.json().catch(() => null)) as { text?: string } | null;
         if (!body || typeof body.text !== "string" || !body.text.trim()) return badRequest("text is required");
         try {
-          await deps.runner.reply({ sessionId: ctx.params.sid!, text: body.text });
-          return new Response(null, { status: 204 });
+          return json(await deps.driver.reply({ sessionId: ctx.params.sid!, text: body.text }));
         } catch (err) {
-          const msg = (err as Error).message;
-          if (/unknown session/.test(msg)) return notFound();
-          return badRequest(msg);
+          return driverErrorResponse(err);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/agent-sessions\/([^/]+)\/answer$/,
+      paramNames: ["sid"],
+      handler: async (ctx) => {
+        const body = (await ctx.request.json().catch(() => null)) as { answers?: unknown } | null;
+        const answers = body?.answers;
+        if (!answers || typeof answers !== "object" || Array.isArray(answers)) return badRequest("answers is required");
+        try {
+          return json(await deps.driver.answerChoice({ sessionId: ctx.params.sid!, answers: answers as Record<string, string | string[]> }));
+        } catch (err) {
+          return driverErrorResponse(err);
         }
       },
     },
