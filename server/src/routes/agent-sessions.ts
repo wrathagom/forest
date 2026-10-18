@@ -4,7 +4,7 @@ import { Vault } from "../sessions/vault";
 import { scanClaudeProjects, classifyCwd } from "../sessions/scanner";
 import { relocateTranscript } from "../sessions/transcript-relocate";
 import type { LiveAgentSessions } from "../sessions/live";
-import { asLaunchedVia } from "../sessions/live";
+import { asLaunchedVia, awaitsInput } from "../sessions/live";
 import type { WaitingTracker, HookPayload } from "../sessions/waiting";
 import type { ClaudeConfigDir } from "../sessions/config-dirs";
 import type { SessionSummarizer } from "../sessions/summarizer";
@@ -171,10 +171,12 @@ export function agentSessionsRoutes(deps: RouteDeps): Route[] {
       handler: (ctx) => {
         const sid = ctx.params.sid!;
         const entry = deps.liveSessions?.getEntry(sid);
+        const waiting = deps.waiting?.get(sid) ?? null;
         return json({
-          state: entry?.state ?? null,
+          // stale from the idle prune but still blocked on a person is waiting
+          state: awaitsInput(entry, waiting) ? "waiting" : entry?.state ?? null,
           ptySessionId: entry && entry.endedAt === null ? entry.ptySessionId : null,
-          waiting: deps.waiting?.get(sid) ?? null,
+          waiting,
         });
       },
     },

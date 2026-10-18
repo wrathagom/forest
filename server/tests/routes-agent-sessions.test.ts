@@ -283,6 +283,24 @@ describe("agent-sessions routes", () => {
     expect(body.ptySessionId).toBe("pty-1");
     expect(body.waiting.reason).toBe("idle");
   });
+
+  test("GET /api/agent-sessions/:sid/waiting reports waiting for a session still waiting past the idle prune", async () => {
+    const db = openDb(":memory:");
+    const live = new LiveAgentSessions();
+    const waiting = new WaitingTracker();
+    live.noteLaunched({ agentSessionId: HOOK_SID, projectId: null, projectName: null, cwd: "/tmp/proj", worktreeLabel: null, branch: null, prompt: "x", ptySessionId: "pty-1", launchedVia: "mcp", at: 1 });
+    waiting.apply("stop", stopIdle, 2);
+    live.prune(2 + 16 * 60_000);
+    expect(live.getEntry(HOOK_SID)!.state).toBe("stale");
+    const routes = agentSessionsRoutes({
+      vault: new Vault(db), listProjects: () => [],
+      claudeConfigDirs: () => [{ path: tmp, profile: "default" }],
+      liveSessions: live, waiting,
+    });
+    const route = routes.find((r) => r.method === "GET" && /waiting/.test(r.pattern.source))!;
+    const body = await (await route.handler(ctx(db, new Request(`http://x/api/agent-sessions/${HOOK_SID}/waiting`), { sid: HOOK_SID }))).json() as { state: string };
+    expect(body.state).toBe("waiting");
+  });
 });
 
 describe("POST /api/agent-sessions/:sid/prepare-resume", () => {
