@@ -47,6 +47,9 @@ export type DriverDeps = {
   keyDelayMs?: number;
 };
 
+/** How many answered waitIds to remember; the oldest are forgotten first. */
+export const ANSWERED_CAP = 1000;
+
 const COLS = 120;
 const ROWS = 32;
 
@@ -130,7 +133,7 @@ export class AgentDriver {
         pty.pty.write(text);
         await this.sleep(this.keyDelayMs);
         pty.pty.write(KEY_ENTER);
-        if (waitId) this.answered.add(waitId);
+        if (waitId) this.markAnswered(waitId);
       });
       return { delivered: true, resumed: false, ptySessionId: entry.ptySessionId! };
     }
@@ -157,7 +160,7 @@ export class AgentDriver {
         live.pty.pty.write(k);
         await this.sleep(this.keyDelayMs);
       }
-      this.answered.add(waitId);
+      this.markAnswered(waitId);
     });
     return { delivered: true };
   }
@@ -181,6 +184,12 @@ export class AgentDriver {
     if (this.deps.waiting.get(sessionId)?.waitId !== waitId || this.answered.has(waitId)) {
       throw new DriverError("busy", "already answered — wait for the session to ask again");
     }
+  }
+
+  private markAnswered(waitId: string): void {
+    this.answered.add(waitId);
+    // A Set iterates in insertion order: the first key is the oldest.
+    while (this.answered.size > ANSWERED_CAP) this.answered.delete(this.answered.values().next().value!);
   }
 
   private spawn(input: Parameters<DriverSessionHost["create"]>[0]): { id: string } {

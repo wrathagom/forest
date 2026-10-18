@@ -6,7 +6,7 @@ import { openDb } from "../src/store/db";
 import { Vault } from "../src/sessions/vault";
 import { LiveAgentSessions } from "../src/sessions/live";
 import { WaitingTracker } from "../src/sessions/waiting";
-import { AgentDriver, DriverError } from "../src/sessions/driver";
+import { AgentDriver, DriverError, ANSWERED_CAP } from "../src/sessions/driver";
 import { preToolUseSingle, stopIdle } from "./fixtures/hook-payloads";
 
 let tmp: string;
@@ -154,6 +154,20 @@ describe("AgentDriver.reply", () => {
     b.live.dismiss(sessionId);
     await expect(b.driver.reply({ sessionId, text: "hi" })).rejects.toMatchObject({ code: "busy" });
     expect(b.sessions.created).toHaveLength(1);
+  });
+
+  test("the answered-waitId set is capped, keeping the most recent", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.hook(sessionId, "stop");
+    for (let i = 0; i < ANSWERED_CAP + 5; i++) {
+      b.waiting.apply("stop", { ...stopIdle, session_id: sessionId, prompt_id: `turn-${i}` });
+      await b.driver.reply({ sessionId, text: "ok" });
+    }
+    const answered = (b.driver as unknown as { answered: Set<string> }).answered;
+    expect(answered.size).toBe(ANSWERED_CAP);
+    expect(answered.has(`${sessionId}:turn-0:idle`)).toBe(false);
+    expect(answered.has(`${sessionId}:turn-${ANSWERED_CAP + 4}:idle`)).toBe(true);
   });
 
   test("busy while working", async () => {
