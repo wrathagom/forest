@@ -239,7 +239,7 @@ describe("POST create-and-launch (status: running)", () => {
     expect(created[0]!.cwd).toBe("/tmp/p/.worktrees/add-rate-limiting");
     expect(created[0]!.command).toBe("claude");
     expect(created[0]!.args).toEqual([
-      "--session-id", stored.sessionId!, "--permission-mode", "bypassPermissions", "Add rate limiting",
+      "--session-id", stored.sessionId!, "--permission-mode", "bypassPermissions", "--", "Add rate limiting",
     ]);
   });
 });

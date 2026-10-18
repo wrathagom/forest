@@ -71,7 +71,8 @@ async function launchTask(
       projectId: project.id,
       cwd: dest,
       command: "claude",
-      args: ["--session-id", sessionId, "--permission-mode", "bypassPermissions", task.intent],
+      // `--` so an intent starting with "-" is the prompt, not a flag.
+      args: ["--session-id", sessionId, "--permission-mode", "bypassPermissions", "--", task.intent],
       cols: 120,
       rows: 32,
       launcher: { id: "task", agent: "claude" },
