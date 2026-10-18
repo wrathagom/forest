@@ -253,6 +253,17 @@ describe("LiveAgentSessions", () => {
     expect(live.getEntry("d1")!.endedAt).not.toBeNull();
   });
 
+  test("dismiss leaves endedAt alone for a PTY-backed entry: the PTY exit sets it", () => {
+    const live = new LiveAgentSessions();
+    live.noteLaunched({ agentSessionId: "d2", projectId: "p", projectName: "P", cwd: "/p", worktreeLabel: null, branch: null, prompt: "x", ptySessionId: "pty-d2", launchedVia: "mcp" });
+    live.dismiss("d2", 500);
+    expect(live.isDismissed("d2")).toBe(true);
+    expect(live.getEntry("d2")!.state).toBe("stale");
+    expect(live.getEntry("d2")!.endedAt).toBeNull();
+    live.markEndedByPty("pty-d2", 900);
+    expect(live.getEntry("d2")!.endedAt).toBe(900);
+  });
+
   test("dismiss works for a session with no live entry (vault-only)", () => {
     const live = new LiveAgentSessions();
     live.dismiss("vault-only");

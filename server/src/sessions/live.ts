@@ -150,7 +150,13 @@ export class LiveAgentSessions {
     this.dismissed.set(agentSessionId, at);
     this.dismissalStore?.put(agentSessionId, at);
     const entry = this.entries.get(agentSessionId);
-    if (entry) this.entries.set(agentSessionId, { ...entry, state: "stale", endedAt: entry.endedAt ?? at });
+    // A PTY-backed entry keeps endedAt null: its claude may still be running, and
+    // the driver must type into it rather than resume a second process.
+    // markEndedByPty sets endedAt when the PTY really exits.
+    if (entry) {
+      const endedAt = entry.endedAt ?? (entry.ptySessionId ? null : at);
+      this.entries.set(agentSessionId, { ...entry, state: "stale", endedAt });
+    }
     this.notify({ event: "dismiss", agentSessionId });
   }
 

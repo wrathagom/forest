@@ -136,6 +136,26 @@ describe("AgentDriver.reply", () => {
     expect(b.sessions.writes.get("pty-1")).toEqual(["2"]);
   });
 
+  test("reply after Done types into the still-running PTY instead of resuming a second claude", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.hook(sessionId, "stop");
+    b.waiting.apply("stop", { ...stopIdle, session_id: sessionId });
+    b.live.dismiss(sessionId);
+    const out = await b.driver.reply({ sessionId, text: "one more thing" });
+    expect(out).toEqual({ delivered: true, resumed: false, ptySessionId: "pty-1" });
+    expect(b.sessions.writes.get("pty-1")).toEqual(["one more thing", "\r"]);
+    expect(b.sessions.created).toHaveLength(1);
+  });
+
+  test("reply after Done on a working session is busy, not a second claude", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.live.dismiss(sessionId);
+    await expect(b.driver.reply({ sessionId, text: "hi" })).rejects.toMatchObject({ code: "busy" });
+    expect(b.sessions.created).toHaveLength(1);
+  });
+
   test("busy while working", async () => {
     const b = build();
     const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
