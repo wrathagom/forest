@@ -125,12 +125,22 @@ describe("WaitingTracker", () => {
   });
 
   test("SessionStart marks the session starting until any other event", () => {
-    const { t } = tracker();
+    const t = new WaitingTracker({ now: () => 150 });
     expect(t.isStarting(SID)).toBe(false);
     t.apply("sessionstart", { session_id: SID }, 100);
     expect(t.isStarting(SID)).toBe(true);
     expect(t.get(SID)).toBeNull();
     t.apply("userpromptsubmit", { session_id: SID }, 200);
+    expect(t.isStarting(SID)).toBe(false);
+  });
+
+  test("starting expires 10s after SessionStart: a bare claude tab waits on a human with no further hooks", () => {
+    let now = 1_000;
+    const t = new WaitingTracker({ now: () => now });
+    t.apply("sessionstart", { session_id: SID }, 1_000);
+    now = 1_000 + 9_999;
+    expect(t.isStarting(SID)).toBe(true);
+    now = 1_000 + 10_000;
     expect(t.isStarting(SID)).toBe(false);
   });
 

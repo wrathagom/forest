@@ -74,7 +74,13 @@ export function parseQuestions(toolInput: unknown): MenuQuestion[] {
 export type WaitingDeps = {
   /** Called once per new waiting episode. Must not throw into ingest. */
   onWait?: (sessionId: string, info: WaitInfo) => void;
+  /** Clock for the starting window; defaults to Date.now. */
+  now?: () => number;
 };
+
+/** How long after SessionStart a session counts as starting. A bare `claude` tab
+ *  sends SessionStart then nothing until someone types, so this must expire. */
+export const STARTING_WINDOW_MS = 10_000;
 
 export class WaitingTracker {
   private readonly current = new Map<string, WaitInfo>();
@@ -82,8 +88,8 @@ export class WaitingTracker {
   private readonly currentPromptId = new Map<string, string | undefined>();
   /** Notification episodes seen per session per prompt_id. Dropped on SessionEnd. */
   private readonly notificationCounts = new Map<string, Map<string, number>>();
-  /** Sessions between SessionStart and their next event: not yet ready for input. */
-  private readonly starting = new Set<string>();
+  /** SessionStart time for sessions that haven't sent another event yet. */
+  private readonly starting = new Map<string, number>();
 
   constructor(private readonly deps: WaitingDeps = {}) {}
 
@@ -91,9 +97,10 @@ export class WaitingTracker {
     return this.current.get(sessionId) ?? null;
   }
 
-  /** True between SessionStart and the session's next hook: typing now would race startup. */
+  /** True between SessionStart and the session's next hook (at most STARTING_WINDOW_MS): typing now would race startup. */
   isStarting(sessionId: string): boolean {
-    return this.starting.has(sessionId);
+    const at = this.starting.get(sessionId);
+    return at !== undefined && (this.deps.now ?? Date.now)() - at < STARTING_WINDOW_MS;
   }
 
   clear(sessionId: string): void {
@@ -149,7 +156,7 @@ export class WaitingTracker {
       }
       case "sessionstart":
         this.clear(sid);
-        this.starting.add(sid);
+        this.starting.set(sid, at);
         return;
       case "sessionend":
         this.clear(sid);
