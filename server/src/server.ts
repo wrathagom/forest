@@ -60,6 +60,35 @@ function cacheHeadersFor(pathname: string): HeadersInit {
   return { "cache-control": "no-cache" };
 }
 
+/**
+ * Match `request` against `routes` and run the handler. Returns null when no
+ * route matches (the caller falls through to static files / 404). Also used
+ * in-process by the MCP tools so they go through exactly the same API.
+ */
+export async function dispatchRoute(
+  routes: Route[],
+  request: Request,
+  base: { db: Database; loop: Loop; log: Logger },
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  for (const r of routes) {
+    if (r.method !== request.method) continue;
+    const m = url.pathname.match(r.pattern);
+    if (!m) continue;
+    const params: Record<string, string> = {};
+    (r.paramNames ?? []).forEach((name, i) => {
+      params[name] = decodeURIComponent(m[i + 1] ?? "");
+    });
+    try {
+      return await r.handler({ ...base, url, params, request });
+    } catch (err) {
+      base.log("error", "route handler threw", { path: url.pathname, error: (err as Error).message });
+      return json({ error: "internal" }, { status: 500 });
+    }
+  }
+  return null;
+}
+
 export function startServer(deps: ServerDeps) {
   const { port, routes, staticDir, db, loop, log, sessions } = deps;
 
@@ -79,21 +108,8 @@ export function startServer(deps: ServerDeps) {
         }
       }
 
-      for (const r of routes) {
-        if (r.method !== request.method) continue;
-        const m = url.pathname.match(r.pattern);
-        if (!m) continue;
-        const params: Record<string, string> = {};
-        (r.paramNames ?? []).forEach((name, i) => {
-          params[name] = decodeURIComponent(m[i + 1] ?? "");
-        });
-        try {
-          return await r.handler({ db, loop, log, url, params, request });
-        } catch (err) {
-          log("error", "route handler threw", { path: url.pathname, error: (err as Error).message });
-          return json({ error: "internal" }, { status: 500 });
-        }
-      }
+      const routed = await dispatchRoute(routes, request, { db, loop, log });
+      if (routed) return routed;
 
       if (staticDir && request.method === "GET") {
         const file = Bun.file(`${staticDir}${url.pathname === "/" ? "/index.html" : url.pathname}`);
