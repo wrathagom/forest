@@ -16,9 +16,10 @@ describe("reconcileTasks ⇄ LiveAgentSessions", () => {
     updateTask(db, t.id, { status: "review", sessionId: "sid-1" });
 
     const live = new LiveAgentSessions();
-    live.noteHeadlessRunStarted({
+    live.noteLaunched({
       agentSessionId: "sid-1", projectId: pid, projectName: "p",
       cwd: "/tmp/p", worktreeLabel: null, branch: null, prompt: "x",
+      ptySessionId: "pty-1", launchedVia: null,
     });
 
     reconcileTasks(db, (sid) => live.getEntry(sid)?.state);

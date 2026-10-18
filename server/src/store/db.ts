@@ -162,6 +162,27 @@ const SCHEMA = `
     PRIMARY KEY (agent, n, phrase, month)
   );
   CREATE INDEX IF NOT EXISTS idx_ngrams_lookup ON agent_ngrams(agent, n);
+
+  -- Sirdar (MCP) callbacks: where to POST when a launched session waits.
+  CREATE TABLE IF NOT EXISTS session_callbacks (
+    session_id  TEXT PRIMARY KEY,
+    url         TEXT NOT NULL,
+    context     TEXT,
+    created_at  INTEGER NOT NULL
+  );
+
+  -- One row per waiting episode (wait_id), so a restart never re-sends a delivered one.
+  CREATE TABLE IF NOT EXISTS callback_deliveries (
+    wait_id          TEXT PRIMARY KEY,
+    session_id       TEXT NOT NULL,
+    url              TEXT NOT NULL,
+    payload          TEXT NOT NULL,
+    status           TEXT NOT NULL,          -- 'pending' | 'delivered' | 'failed'
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at  INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_callback_deliveries_due ON callback_deliveries(status, next_attempt_at);
 `;
 
 // IMPORTANT: table, column, and decl must be literal (hard-coded) strings — they are interpolated directly into SQL, not parameterised.

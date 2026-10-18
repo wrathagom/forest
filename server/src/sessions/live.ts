@@ -1,5 +1,24 @@
+import type { WaitInfo } from "./waiting";
+
 export type LiveState = "working" | "waiting" | "stale";
 export type AgentKind = "claude" | "codex";
+
+/** How Forest launched a session: from mobile, from the MCP (Sirdar), or neither. */
+export type LaunchedVia = "mobile" | "mcp";
+
+export function asLaunchedVia(v: unknown): LaunchedVia | null {
+  return v === "mobile" || v === "mcp" ? v : null;
+}
+
+/**
+ * Is this live session blocked on a human right now? `waiting`, or `stale` from
+ * the idle prune while its process is still up and an episode is still open
+ * (nobody answered for 15 min — it's still waiting).
+ */
+export function awaitsInput(entry: Pick<LiveEntry, "state" | "endedAt"> | undefined, wait: WaitInfo | null): boolean {
+  if (!entry || entry.endedAt !== null) return false;
+  return entry.state === "waiting" || (entry.state === "stale" && wait !== null);
+}
 
 export type LiveEntry = {
   agent: AgentKind;
@@ -17,7 +36,7 @@ export type LiveEntry = {
   startedAt: number;
   lastEventAt: number;
   lastUserMsg: string | null;
-  launchedVia: "mobile" | null;
+  launchedVia: LaunchedVia | null;
 };
 
 export type LiveSessionRow = LiveEntry;
@@ -39,8 +58,10 @@ export type LiveUpdate = {
   /** value of the X-Forest-Pty header, or null for sessions not launched by Forest */
   ptySessionId: string | null;
   at: number;
-  /** how the session was launched: "mobile" for headless runs, null for PTY-backed and external sessions */
-  launchedVia?: "mobile" | null;
+  /** how Forest launched the session (mobile / mcp), null for terminals and external sessions */
+  launchedVia?: LaunchedVia | null;
+  /** tool_name from PreToolUse/PostToolUse payloads */
+  toolName?: string | null;
 };
 
 /** A Codex rollout snapshot from the disk scanner. Codex has no hooks, so the
@@ -73,10 +94,13 @@ const DEFAULT_ENDED_RETENTION_MS = 30 * 60_000;
 const DEFAULT_IDLE_AFTER_MS = 15 * 60_000;
 const DEFAULT_DISMISSED_RETENTION_MS = 12 * 3600_000;
 
-function stateForEvent(event: string, prev: LiveState): LiveState {
+function stateForEvent(event: string, prev: LiveState, toolName: string | null): LiveState {
   switch (event) {
-    case "userpromptsubmit":
     case "pretooluse":
+      // An AskUserQuestion menu is the agent blocked on you, not working.
+      if (toolName === "AskUserQuestion") return "waiting";
+      return "working";
+    case "userpromptsubmit":
     case "posttooluse":
       // a tool call starting or finishing means the agent is churning, not blocked
       // on you — clears a stale `waiting` left over from a Notification. PostToolUse
@@ -126,7 +150,13 @@ export class LiveAgentSessions {
     this.dismissed.set(agentSessionId, at);
     this.dismissalStore?.put(agentSessionId, at);
     const entry = this.entries.get(agentSessionId);
-    if (entry) this.entries.set(agentSessionId, { ...entry, state: "stale", endedAt: entry.endedAt ?? at });
+    // A PTY-backed entry keeps endedAt null: its claude may still be running, and
+    // the driver must type into it rather than resume a second process.
+    // markEndedByPty sets endedAt when the PTY really exits.
+    if (entry) {
+      const endedAt = entry.endedAt ?? (entry.ptySessionId ? null : at);
+      this.entries.set(agentSessionId, { ...entry, state: "stale", endedAt });
+    }
     this.notify({ event: "dismiss", agentSessionId });
   }
 
@@ -164,7 +194,7 @@ export class LiveAgentSessions {
       branch: u.branch ?? prev?.branch ?? null,
       profile: u.profile ?? prev?.profile ?? null,
       ptySessionId: u.ptySessionId ?? prev?.ptySessionId ?? null,
-      state: stateForEvent(u.event, prev?.state ?? "waiting"),
+      state: stateForEvent(u.event, prev?.state ?? "waiting", u.toolName ?? null),
       endedAt,
       startedAt: prev?.startedAt ?? u.at,
       lastEventAt: u.at,
@@ -242,7 +272,8 @@ export class LiveAgentSessions {
     return this.entries.get(agentSessionId);
   }
 
-  noteHeadlessRunStarted(a: {
+  /** Forest just spawned a PTY running this agent session (mobile, MCP, or a resume). */
+  noteLaunched(a: {
     agentSessionId: string;
     projectId: string | null;
     projectName: string | null;
@@ -250,10 +281,13 @@ export class LiveAgentSessions {
     worktreeLabel: string | null;
     branch: string | null;
     prompt: string;
+    ptySessionId: string;
+    launchedVia: LaunchedVia | null;
     at?: number;
   }): void {
     const at = a.at ?? Date.now();
     const prev = this.entries.get(a.agentSessionId);
+    this.undismiss(a.agentSessionId);
     this.entries.set(a.agentSessionId, {
       agent: "claude",
       agentSessionId: a.agentSessionId,
@@ -263,14 +297,14 @@ export class LiveAgentSessions {
       cwd: a.cwd || prev?.cwd || "",
       worktreeLabel: a.worktreeLabel,
       branch: a.branch,
-      profile: null,
-      ptySessionId: null,
+      profile: prev?.profile ?? null,
+      ptySessionId: a.ptySessionId,
       state: "working",
       endedAt: null,
       startedAt: prev?.startedAt ?? at,
       lastEventAt: at,
       lastUserMsg: a.prompt,
-      launchedVia: "mobile",
+      launchedVia: a.launchedVia ?? prev?.launchedVia ?? null,
     });
     this.notify({ event: "sessionstart", agentSessionId: a.agentSessionId });
   }

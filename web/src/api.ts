@@ -713,9 +713,28 @@ export type MobileListItem = {
   snippet: string | null;
   state: "working" | "waiting" | "done";
   lastActivity: number;
-  launchedVia: "mobile" | null;
+  launchedVia: "mobile" | "mcp" | null;
   forestActionable: boolean;
+  waiting: WaitInfo | null;
 };
+
+export type WaitReason = "idle" | "menu" | "permission" | "other";
+export type MenuQuestion = { question: string; header: string | null; options: string[]; multiSelect: boolean };
+export type WaitInfo = { waitId: string; reason: WaitReason; prompt: string | null; questions: MenuQuestion[] | null; at: number };
+export type SessionWaiting = { state: "working" | "waiting" | "stale" | null; ptySessionId: string | null; waiting: WaitInfo | null };
+
+export async function getSessionWaiting(sessionId: string): Promise<SessionWaiting> {
+  return unwrap(await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/waiting`), "session waiting");
+}
+
+export async function answerSessionChoice(sessionId: string, answers: Record<string, string | string[]>): Promise<void> {
+  await unwrap(
+    await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/answer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers }),
+    }),
+    "answer",
+  );
+}
 
 export type MobileSessionsResponse = {
   needsYou: MobileListItem[];
@@ -747,7 +766,8 @@ export async function replyToSession(sessionId: string, text: string): Promise<v
     await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/reply`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
+      // A person on the phone may mean `/compact` etc.; the MCP never sends this.
+      body: JSON.stringify({ text, allowCommands: true }),
     }),
     "reply",
   );
@@ -927,4 +947,30 @@ export async function requestSessionSummary(
     }),
     "session summary",
   );
+}
+
+export type McpConfigView = {
+  enabled: boolean;
+  tokenHint: string | null;
+  callbackHosts: string[];
+  allowedOrigins: string[];
+};
+
+export async function fetchMcpConfig(): Promise<McpConfigView> {
+  return unwrap(await fetch("/api/mcp/config"), "mcp config");
+}
+
+export async function saveMcpConfig(patch: { callbackHosts?: string[]; allowedOrigins?: string[] }): Promise<void> {
+  await unwrap(
+    await fetch("/api/mcp/config", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) }),
+    "save mcp config",
+  );
+}
+
+export async function rotateMcpToken(): Promise<{ token: string }> {
+  return unwrap(await fetch("/api/mcp/token", { method: "POST" }), "rotate mcp token");
+}
+
+export async function disableMcp(): Promise<void> {
+  await unwrap(await fetch("/api/mcp/token", { method: "DELETE" }), "disable mcp");
 }

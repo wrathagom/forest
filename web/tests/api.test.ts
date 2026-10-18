@@ -12,6 +12,13 @@ test("replyToSession resolves on a 204 No Content response", async () => {
   expect(fetchMock).toHaveBeenCalledWith("/api/agent-sessions/s1/reply", expect.objectContaining({ method: "POST" }));
 });
 
+test("replyToSession sends allowCommands: true (a person may intentionally send /compact)", async () => {
+  const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => noContent());
+  vi.stubGlobal("fetch", fetchMock);
+  await replyToSession("s1", "/compact");
+  expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ text: "/compact", allowCommands: true });
+});
+
 test("markSessionDone resolves on a 204 No Content response", async () => {
   const fetchMock = vi.fn(async () => noContent());
   vi.stubGlobal("fetch", fetchMock);

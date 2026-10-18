@@ -36,7 +36,8 @@ export type IngestSource =
   | "hook:precompact"
   | "hook:sessionend"
   | "queue"
-  | "mobile";
+  | "mobile"
+  | "mcp";
 
 export type SessionRow = {
   session_id: string;

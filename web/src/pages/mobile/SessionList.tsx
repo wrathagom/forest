@@ -12,7 +12,7 @@ function Row(props: { item: MobileListItem; onclick: () => void }) {
         <div class="m-row-snippet">{props.item.snippet}</div>
       </Show>
       <div class="m-row-meta">
-        {props.item.state}{props.item.launchedVia === "mobile" ? " · 📱" : ""} · <RelativeTime ms={props.item.lastActivity} />
+        {props.item.state}{props.item.launchedVia === "mobile" ? " · 📱" : props.item.launchedVia === "mcp" ? " · 🤖" : ""}{props.item.waiting ? ` · ${props.item.waiting.reason}` : ""} · <RelativeTime ms={props.item.lastActivity} />
       </div>
     </button>
   );
