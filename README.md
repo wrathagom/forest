@@ -97,7 +97,8 @@ with the header `Authorization: Bearer <token>`.
 `start_session` / `start_task`. Forest POSTs
 `{event: "session.waiting", waitId, sessionId, projectId, projectName, reason, prompt, questions?, context}`
 when a session starts waiting (`reason` is `idle`, `menu`, `permission` or
-`other`), and `{event: "session.ended", ...}` when its terminal exits. Dedupe on
+`other`), and `{event: "session.ended", ...}` when the session's Forest terminal
+exits or Claude Code ends the session (e.g. `/clear` starts a new session id). Dedupe on
 `waitId`; delivery retries after 1s, 5s, 30s and 2m, then gives up.
 
 **Tools.**
@@ -112,7 +113,9 @@ require approval for them.
 
 **Security.** Unlike the rest of Forest, `/mcp` requires the token and rejects
 browser `Origin`s that aren't allowlisted. Replies sent via MCP can't start with
-`!`, `/` or `#`. It is still meant for localhost / a private mesh only.
+`!`, `/` or `#`. The token protects `/mcp` only: the same actions are reachable
+through Forest's unauthenticated `/api/*`, so Forest must stay on localhost / a
+private mesh.
 
 ### Settings
 
