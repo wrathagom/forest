@@ -747,7 +747,8 @@ export async function replyToSession(sessionId: string, text: string): Promise<v
     await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/reply`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ text }),
+      // A person on the phone may mean `/compact` etc.; the MCP never sends this.
+      body: JSON.stringify({ text, allowCommands: true }),
     }),
     "reply",
   );

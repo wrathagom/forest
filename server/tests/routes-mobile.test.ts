@@ -6,8 +6,8 @@ import { openDb } from "../src/store/db";
 import { Vault } from "../src/sessions/vault";
 import { LiveAgentSessions } from "../src/sessions/live";
 import { WaitingTracker } from "../src/sessions/waiting";
-import { AgentDriver } from "../src/sessions/driver";
-import { mobileRoutes } from "../src/routes/mobile";
+import { AgentDriver, DriverError } from "../src/sessions/driver";
+import { mobileRoutes, driverErrorResponse } from "../src/routes/mobile";
 import { upsertProject } from "../src/store/projects";
 import { stopIdle } from "./fixtures/hook-payloads";
 
@@ -19,7 +19,7 @@ function ctx(db: ReturnType<typeof openDb>, request: Request, params: Record<str
   return { db, log: () => {}, loop: { start() {}, stop() {} } as never, url: new URL(request.url), params, request };
 }
 
-function build() {
+function build(opts: { failCreate?: boolean } = {}) {
   const db = openDb(":memory:");
   const projPath = join(tmp, "proj");
   mkdirSync(projPath, { recursive: true });
@@ -31,7 +31,10 @@ function build() {
   const writes: string[] = [];
   let n = 0;
   const sessions = {
-    create: (i: { args: string[] }) => { spawnCalls.push(i.args); return { id: `pty-${++n}` }; },
+    create: (i: { args: string[] }) => {
+      if (opts.failCreate) throw new Error("session limit reached");
+      spawnCalls.push(i.args); return { id: `pty-${++n}` };
+    },
     get: () => ({ pty: { write: (d: string) => { writes.push(d); } } }),
   };
   const driver = new AgentDriver({
@@ -99,6 +102,28 @@ describe("mobile routes", () => {
     expect(res.status).toBe(200);
     expect((await res.json() as { resumed: boolean }).resumed).toBe(true);
     expect(b.spawnCalls.some((c) => c.includes("--resume") && c.includes("continue"))).toBe(true);
+  });
+
+  test("POST .../reply passes allowCommands: true through (a person may send /compact)", async () => {
+    const b = build();
+    b.vault.upsertSession({ session_id: "rs2", agent: "claude", cwd: b.projPath, last_activity: 1, project_id: b.projectId, source: "scan" });
+    const reply = (body: object) => b.post(/reply/).handler(ctx(b.db, new Request("http://x/api/agent-sessions/rs2/reply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), { sid: "rs2" }));
+    expect((await reply({ text: "/compact" })).status).toBe(400);
+    expect((await reply({ text: "/compact", allowCommands: "true" })).status).toBe(400);
+    expect((await reply({ text: "/compact", allowCommands: true })).status).toBe(200);
+    expect(b.spawnCalls[0]!.slice(-2)).toEqual(["--", "/compact"]);
+  });
+
+  test("POST /api/agent-runs when the PTY can't spawn → 503", async () => {
+    const b = build({ failCreate: true });
+    const res = await b.post(/agent-runs/).handler(ctx(b.db, launchReq(b.projectId, { prompt: "go", permissionMode: "plan" })));
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: "unavailable" });
+  });
+
+  test("driverErrorResponse maps resume_failed → 422", async () => {
+    const res = driverErrorResponse(new DriverError("resume_failed", "nope"));
+    expect(res.status).toBe(422);
   });
 
   test("GET /api/m/sessions returns the three buckets; a launched run shows under working", async () => {

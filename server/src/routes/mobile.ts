@@ -8,7 +8,7 @@ import type { WaitingTracker, WaitInfo } from "../sessions/waiting";
 
 export type MobileRoutesDeps = {
   driver: Pick<AgentDriver, "launch" | "reply" | "answerChoice">;
-  waiting: Pick<WaitingTracker, "get">;
+  waiting: Pick<WaitingTracker, "get" | "isStarting">;
   vault: Vault;
   liveSessions: LiveAgentSessions;
   listProjects: () => Array<{ id: string; path: string }>;
@@ -32,11 +32,13 @@ export type MobileListItem = {
 const NEEDS_YOU_MOBILE_WINDOW_MS = 6 * 3600_000;
 const isMobile = (v: unknown): v is "mobile" => v === "mobile";
 
-/** Map a driver failure onto HTTP: 404 unknown, 409 not-now, 400 bad input. */
+/** Map a driver failure onto HTTP: 404 unknown, 409 not-now, 503 can't spawn, 422 can't resume, 400 bad input. */
 export function driverErrorResponse(err: unknown): Response {
   if (err instanceof DriverError) {
     const status = err.code === "unknown_project" || err.code === "unknown_session" ? 404
-      : err.code === "busy" || err.code === "wrong_kind" ? 409 : 400;
+      : err.code === "busy" || err.code === "wrong_kind" ? 409
+      : err.code === "unavailable" ? 503
+      : err.code === "resume_failed" ? 422 : 400;
     return json({ error: err.message, code: err.code }, { status });
   }
   return badRequest((err as Error).message);
@@ -98,10 +100,11 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
       pattern: /^\/api\/agent-sessions\/([^/]+)\/reply$/,
       paramNames: ["sid"],
       handler: async (ctx) => {
-        const body = (await ctx.request.json().catch(() => null)) as { text?: string } | null;
+        const body = (await ctx.request.json().catch(() => null)) as { text?: string; allowCommands?: unknown } | null;
         if (!body || typeof body.text !== "string" || !body.text.trim()) return badRequest("text is required");
         try {
-          return json(await deps.driver.reply({ sessionId: ctx.params.sid!, text: body.text }));
+          // Only a literal `true` lets the reply run `!`/`/`/`#` commands.
+          return json(await deps.driver.reply({ sessionId: ctx.params.sid!, text: body.text, allowCommands: body.allowCommands === true }));
         } catch (err) {
           return driverErrorResponse(err);
         }
