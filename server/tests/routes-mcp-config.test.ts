@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { openDb } from "../src/store/db";
-import { mcpConfigRoutes } from "../src/routes/mcp-config";
+import { mcpConfigRoutes, isCrossSite } from "../src/routes/mcp-config";
 import { getMcpConfig } from "../src/store/config";
 
 function ctx(db: ReturnType<typeof openDb>, request: Request) {
@@ -42,5 +42,51 @@ describe("MCP config", () => {
   test("PATCH rejects non-array lists", async () => {
     const db = openDb(":memory:");
     expect((await find("PATCH", /config/).handler(ctx(db, jreq("http://x/api/mcp/config", "PATCH", { callbackHosts: "x" })))).status).toBe(400);
+  });
+
+  test("PATCH rejects callbackHosts that aren't a bare host[:port]", async () => {
+    const db = openDb(":memory:");
+    for (const bad of ["http://localhost:3000", "localhost:3000/x", "me@localhost", "local host"]) {
+      const res = await find("PATCH", /config/).handler(ctx(db, jreq("http://x/api/mcp/config", "PATCH", { callbackHosts: ["ok:1", bad] })));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain(bad);
+    }
+    expect(getMcpConfig(db).callbackHosts).toEqual([]);
+  });
+
+  test("PATCH rejects allowedOrigins that aren't a URL origin", async () => {
+    const db = openDb(":memory:");
+    for (const bad of ["forest-vm:52810", "http://forest-vm:52810/", "http://a/b", "*"]) {
+      const res = await find("PATCH", /config/).handler(ctx(db, jreq("http://x/api/mcp/config", "PATCH", { allowedOrigins: [bad] })));
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toContain(bad);
+    }
+  });
+
+  test("cross-site writes are refused; same-origin and Origin-less are allowed", async () => {
+    const db = openDb(":memory:");
+    const req = (method: string, path: string, headers: Record<string, string>, body?: object) =>
+      new Request(`http://localhost:7777${path}`, { method, headers: { "content-type": "application/json", host: "localhost:7777", ...headers }, body: body ? JSON.stringify(body) : undefined });
+    const evil = { origin: "http://evil.example" };
+    for (const [method, path, re, body] of [
+      ["POST", "/api/mcp/token", /token/, undefined],
+      ["DELETE", "/api/mcp/token", /token/, undefined],
+      ["PATCH", "/api/mcp/config", /config/, { callbackHosts: ["evil.example"] }],
+    ] as const) {
+      const res = await find(method, re).handler(ctx(db, req(method, path, evil, body)));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "cross-site request refused" });
+    }
+    expect(getMcpConfig(db)).toMatchObject({ token: null, callbackHosts: [] });
+    expect((await find("POST", /token/).handler(ctx(db, req("POST", "/api/mcp/token", { origin: "http://localhost:7777" })))).status).toBe(200);
+    expect((await find("POST", /token/).handler(ctx(db, req("POST", "/api/mcp/token", {})))).status).toBe(200);
+  });
+
+  test("isCrossSite compares Origin's host:port to Host", () => {
+    const r = (h: Record<string, string>) => new Request("http://localhost:7777/x", { headers: h });
+    expect(isCrossSite(r({}))).toBe(false);
+    expect(isCrossSite(r({ host: "localhost:7777", origin: "http://localhost:7777" }))).toBe(false);
+    expect(isCrossSite(r({ host: "localhost:7777", origin: "http://localhost:7778" }))).toBe(true);
+    expect(isCrossSite(r({ host: "localhost:7777", origin: "null" }))).toBe(true);
   });
 });

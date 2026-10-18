@@ -18,10 +18,10 @@ function build() {
     fetch: (async (_u: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response(null, { status: 200 }); }) as unknown as typeof fetch,
   });
   const route = callbackRoutes({ callbacks, waiting, liveSessions: live })[0]!;
-  const call = (body: object) => route.handler({
+  const call = (body: object, headers: Record<string, string> = {}) => route.handler({
     db, log: () => {}, loop: {} as never, params: { sid: SID },
     url: new URL(`http://x/api/agent-sessions/${SID}/callback`),
-    request: new Request(`http://x/api/agent-sessions/${SID}/callback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    request: new Request(`http://x/api/agent-sessions/${SID}/callback`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
   });
   return { db, live, waiting, callbacks, sent, call };
 }
@@ -45,5 +45,12 @@ describe("POST /api/agent-sessions/:sid/callback", () => {
   test("missing url → 400", async () => {
     const b = build();
     expect((await b.call({})).status).toBe(400);
+  });
+
+  test("cross-site → 403; non-JSON content-type → 415", async () => {
+    const b = build();
+    expect((await b.call({ url: "http://localhost:3000/forest" }, { host: "x", origin: "http://evil.example" })).status).toBe(403);
+    expect((await b.call({ url: "http://localhost:3000/forest" }, { "content-type": "text/plain" })).status).toBe(415);
+    expect(b.db.query("SELECT 1 FROM session_callbacks").all()).toHaveLength(0);
   });
 });

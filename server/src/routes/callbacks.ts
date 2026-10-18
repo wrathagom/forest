@@ -1,6 +1,7 @@
-import { badRequest } from "../server";
+import { json, badRequest } from "../server";
 import type { Route } from "../server";
 import { getMcpConfig } from "../store/config";
+import { isCrossSite, crossSiteRefused } from "./mcp-config";
 import { isAllowedCallback, type CallbackDispatcher } from "../sessions/callbacks";
 import type { WaitingTracker } from "../sessions/waiting";
 import type { LiveAgentSessions } from "../sessions/live";
@@ -19,6 +20,11 @@ export function callbackRoutes(deps: CallbackRouteDeps): Route[] {
       paramNames: ["sid"],
       handler: async (ctx) => {
         const sid = ctx.params.sid!;
+        if (isCrossSite(ctx.request)) return crossSiteRefused();
+        // JSON only: a cross-site form/text POST can't send this without a CORS preflight.
+        if (!ctx.request.headers.get("content-type")?.includes("application/json")) {
+          return json({ error: "content-type must be application/json" }, { status: 415 });
+        }
         const body = (await ctx.request.json().catch(() => null)) as { url?: unknown; context?: unknown } | null;
         if (!body || typeof body.url !== "string") return badRequest("url is required");
         if (!isAllowedCallback(body.url, getMcpConfig(ctx.db).callbackHosts)) {
