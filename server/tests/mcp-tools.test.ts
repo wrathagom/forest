@@ -133,4 +133,113 @@ describe("tools/call", () => {
     const { call } = await connect({});
     expect((await call("get_session", { sessionId: "nope" })).isError).toBe(true);
   });
+
+  test("lifecycle_start reports a non-zero exit as isError with the output tail", async () => {
+    const output = "x".repeat(10_000) + "\nboom: port in use";
+    const { call } = await connect({ "POST /api/projects/p1/lifecycle/start": { status: 200, body: { exitCode: 2, output, timedOut: false, failed: true } } });
+    const r = await call("lifecycle_start", { projectId: "p1" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toMatch(/exit(ed| code) 2/);
+    expect(r.content[0]!.text).toContain("boom: port in use");
+    expect(r.content[0]!.text.length).toBeLessThan(5_000);
+  });
+
+  test("lifecycle_stop reports a timeout as isError", async () => {
+    const { call } = await connect({ "POST /api/projects/p1/lifecycle/stop": { status: 200, body: { exitCode: -1, output: "hung", timedOut: true, failed: true } } });
+    const r = await call("lifecycle_stop", { projectId: "p1" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toContain("hung");
+  });
+
+  test("lifecycle success caps output", async () => {
+    const { call } = await connect({ "POST /api/projects/p1/lifecycle/start": { status: 200, body: { exitCode: 0, output: "y".repeat(10_000), timedOut: false, failed: false } } });
+    const r = await call("lifecycle_start", { projectId: "p1" });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent.output.length).toBeLessThan(5_000);
+  });
+
+  test("path-segment arguments can't be '.', '..' or contain '/'", async () => {
+    const { call, calls } = await connect({});
+    for (const [name, args] of [
+      ["lifecycle_stop", { projectId: "p1", section: ".." }],
+      ["lifecycle_start", { projectId: "p1", section: "." }],
+      ["get_task", { taskId: "../projects" }],
+      ["get_session", { sessionId: ".." }],
+      ["list_tasks", { projectId: "a/b" }],
+      ["complete_task", { taskId: "..", action: "discard" }],
+    ] as const) {
+      const r = await call(name, args);
+      expect(r.isError).toBe(true);
+      expect(r.content[0]!.text).toMatch(/^invalid /);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  test("404s name what wasn't found", async () => {
+    const nf = { status: 404, body: { error: "not found" } };
+    const { call } = await connect({
+      "GET /api/tasks/t9": nf, "GET /api/projects/p9/tasks": nf,
+      "POST /api/agent-sessions/s9/done": nf, "GET /api/projects/p1/git/commit?sha=abc": nf,
+    });
+    expect((await call("get_task", { taskId: "t9" })).content[0]!.text).toBe("unknown task: t9");
+    expect((await call("list_tasks", { projectId: "p9" })).content[0]!.text).toBe("unknown project: p9");
+    expect((await call("mark_session_done", { sessionId: "s9" })).content[0]!.text).toBe("unknown session: s9");
+    expect((await call("git_show_commit", { projectId: "p1", sha: "abc" })).content[0]!.text).toMatch(/unknown commit: abc/);
+  });
+
+  test("a 404 with a specific error keeps it", async () => {
+    const { call } = await connect({ "GET /api/projects/p1/git/log?limit=20": { status: 404, body: { error: "not a git repo" } } });
+    expect((await call("git_log", { projectId: "p1" })).content[0]!.text).toBe("not a git repo");
+  });
+
+  test("get_project uses the list row (liveAgents) and adds branches", async () => {
+    const { call } = await connect({
+      "GET /api/projects?view=all": { status: 200, body: { projects: [
+        { id: "p1", name: "forest", path: "/f", group: null, liveAgents: [{ agent: "claude", count: 1 }], snapshot: null },
+      ] } },
+      "GET /api/projects/p1/lifecycle": { status: 200, body: { hasConfig: false } },
+      "GET /api/projects/p1/processes": { status: 200, body: { processes: [] } },
+      "GET /api/projects/p1/containers": { status: 200, body: { containers: [] } },
+      "GET /api/projects/p1/git/branches": { status: 200, body: { current: "main", branches: ["main"] } },
+    });
+    const r = await call("get_project", { projectId: "p1" });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent.project.liveAgents).toEqual([{ agent: "claude", count: 1 }]);
+    expect(r.structuredContent.branches).toEqual({ current: "main", branches: ["main"] });
+    expect(r.structuredContent.lifecycle).toEqual({ hasConfig: false });
+  });
+
+  test("get_project: unknown id, and branches null on failure", async () => {
+    const { call } = await connect({ "GET /api/projects?view=all": { status: 200, body: { projects: [
+      { id: "p1", name: "forest", path: "/f", group: null, liveAgents: [], snapshot: null },
+    ] } } });
+    expect((await call("get_project", { projectId: "p9" })).content[0]!.text).toBe("unknown project: p9");
+    const r = await call("get_project", { projectId: "p1" });
+    expect(r.structuredContent.branches).toBeNull();
+  });
+
+  test("get_session includes a ready summary, else null", async () => {
+    const detail = { status: 200, body: { session: { session_id: "s1", project_id: "p1", permission_mode: null, launched_via: null }, messages: [] } };
+    const waiting = { status: 200, body: { state: "done", ptySessionId: null, waiting: null } };
+    const ready = await connect({
+      "GET /api/agent-sessions/s1": detail, "GET /api/agent-sessions/s1/waiting": waiting,
+      "GET /api/agent-sessions/s1/summary": { status: 200, body: { status: "ready", summary: "Did X.", moments: [], stale: false } },
+    });
+    expect((await ready.call("get_session", { sessionId: "s1" })).structuredContent.summary).toMatchObject({ summary: "Did X." });
+    const absent = await connect({
+      "GET /api/agent-sessions/s1": detail, "GET /api/agent-sessions/s1/waiting": waiting,
+      "GET /api/agent-sessions/s1/summary": { status: 200, body: { status: "absent" } },
+    });
+    expect((await absent.call("get_session", { sessionId: "s1" })).structuredContent.summary).toBeNull();
+  });
+
+  test("descriptions steer toward current reply rules", async () => {
+    const { client } = await connect({});
+    const { tools } = await client.listTools();
+    const d = Object.fromEntries(tools.map((t) => [t.name, t.description ?? ""]));
+    expect(d.reply_to_session).toMatch(/start_session/);
+    expect(d.reply_to_session).toMatch(/already answered/);
+    expect(d.answer_choice).toMatch(/once/);
+    expect(d.list_sessions).toMatch(/list_tasks/);
+  });
 });
