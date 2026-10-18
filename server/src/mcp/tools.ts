@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { apiError, type Api, type ApiResult } from "./api";
 import { messageText, capText, fitMessages } from "./text";
+import type { McpScope } from "../store/mcp-keys";
 
 export type ToolDeps = {
   api: Api;
@@ -80,9 +81,21 @@ type MobileItem = {
   waiting: { reason: string } | null;
 };
 
-export function buildMcpServer(deps: ToolDeps): McpServer {
+/**
+ * Builds the per-request server. With scope `read`, only tools annotated
+ * readOnlyHint: true are registered — the rest don't exist on that server, so
+ * they are absent from tools/list and a tools/call for one fails ("not found").
+ * Fail-closed: a new tool without READ annotations is never exposed to read keys.
+ */
+export function buildMcpServer(deps: ToolDeps, scope: McpScope): McpServer {
   const { api } = deps;
-  const server = new McpServer({ name: "forest", version: "1.0.0" });
+  const mcp = new McpServer({ name: "forest", version: "1.0.0" });
+  const server = {
+    registerTool: ((name, config, cb) =>
+      scope === "full" || config.annotations?.readOnlyHint === true
+        ? mcp.registerTool(name, config, cb)
+        : undefined) as McpServer["registerTool"],
+  };
 
   /** Register a callback after a launch. Returns an error message, or null. */
   const registerCallback = async (sessionId: string, url?: string, context?: string): Promise<string | null> => {
@@ -391,5 +404,5 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     annotations: { ...DESTRUCTIVE, idempotentHint: true },
   }, ({ projectId, section }) => lifecycleRun("stop", projectId, section));
 
-  return server;
+  return mcp;
 }

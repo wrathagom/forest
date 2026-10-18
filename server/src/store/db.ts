@@ -183,6 +183,16 @@ const SCHEMA = `
     updated_at       INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_callback_deliveries_due ON callback_deliveries(status, next_attempt_at);
+
+  -- Named /mcp API keys. Only a sha256 of the key is stored; revoking deletes the row.
+  CREATE TABLE IF NOT EXISTS mcp_keys (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    scope       TEXT NOT NULL CHECK (scope IN ('read', 'full')),
+    key_hash    TEXT NOT NULL UNIQUE,
+    hint        TEXT NOT NULL,           -- last 4 chars, for telling keys apart
+    created_at  INTEGER NOT NULL
+  );
 `;
 
 // IMPORTANT: table, column, and decl must be literal (hard-coded) strings — they are interpolated directly into SQL, not parameterised.

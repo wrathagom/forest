@@ -92,6 +92,23 @@ is a normal Forest terminal tab you can open and take over.
 once). In the MCP client, add an HTTP server at `http://<forest-host>:52810/mcp`
 with the header `Authorization: Bearer <token>`.
 
+**Read-only keys.** For an agent that should only look — especially one that
+reads untrusted text like transcripts or commit messages — create a named key
+under Settings → Integrations → MCP → API keys with scope **read-only** (the
+default). It is shown once; Forest stores only its sha256. A read key sees only
+the read tools below: write tools are absent from `tools/list` and a
+`tools/call` for one fails, because they are never registered on that key's
+server. A **full** key, like the Settings token, gets every tool. The list shows
+each key's name, scope, and last 4 characters; Revoke deletes it. The same is
+available over HTTP from the Forest host:
+
+```sh
+curl -s -X POST localhost:52810/api/mcp/keys -H 'content-type: application/json' \
+  -d '{"name":"sirdar-reader","scope":"read"}'      # → {id, name, scope, hint, key}
+curl -s localhost:52810/api/mcp/keys                # list (no plaintext)
+curl -s -X DELETE localhost:52810/api/mcp/keys/<id> # revoke
+```
+
 **Callbacks.** Add the client's callback host (bare `host:port`, e.g.
 `localhost:3000`) under Callback hosts, then pass `callbackUrl` and `context` to
 `start_session` / `start_task`. Forest POSTs
@@ -109,13 +126,14 @@ exits or Claude Code ends the session (e.g. `/clear` starts a new session id). D
   `complete_task`, `lifecycle_start`, `lifecycle_stop`.
 
 Read-only tools carry `readOnlyHint`; everything else doesn't, so a client can
-require approval for them.
+require approval for them. Read keys get exactly the `readOnlyHint` tools.
 
 **Security.** Unlike the rest of Forest, `/mcp` requires the token and rejects
 browser `Origin`s that aren't allowlisted. Replies sent via MCP can't start with
 `!`, `/` or `#`. The token protects `/mcp` only: the same actions are reachable
 through Forest's unauthenticated `/api/*`, so Forest must stay on localhost / a
-private mesh.
+private mesh. Likewise a read key limits what an agent can do *through MCP*; an
+agent that can also reach Forest's HTTP port directly is not contained by it.
 
 ### Settings
 

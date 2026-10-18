@@ -1,6 +1,7 @@
-import { json, badRequest } from "../server";
+import { json, badRequest, notFound } from "../server";
 import type { Route } from "../server";
 import { getMcpConfig, setMcpLists, rotateMcpToken, clearMcpToken, maskKey } from "../store/config";
+import { createMcpKey, listMcpKeys, revokeMcpKey, MCP_SCOPES, type McpScope } from "../store/mcp-keys";
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
@@ -37,7 +38,10 @@ const badOrigin = (list: string[]) =>
     }
   });
 
-/** Settings → Integrations → MCP. The token is returned only by POST /api/mcp/token. */
+/**
+ * Settings → Integrations → MCP. The token is returned only by POST /api/mcp/token,
+ * and a named key's plaintext only by the POST /api/mcp/keys that creates it.
+ */
 export function mcpConfigRoutes(): Route[] {
   return [
     {
@@ -79,6 +83,36 @@ export function mcpConfigRoutes(): Route[] {
       handler: (ctx) => {
         if (isCrossSite(ctx.request)) return crossSiteRefused();
         clearMcpToken(ctx.db);
+        return new Response(null, { status: 204 });
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/mcp\/keys$/,
+      handler: (ctx) => json({ keys: listMcpKeys(ctx.db) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/mcp\/keys$/,
+      handler: async (ctx) => {
+        if (isCrossSite(ctx.request)) return crossSiteRefused();
+        const body = (await ctx.request.json().catch(() => null)) as { name?: unknown; scope?: unknown } | null;
+        if (!body) return badRequest("invalid JSON");
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) return badRequest("name is required");
+        // Read is the default: a key only gets write tools when asked for by name.
+        const scope = body.scope ?? "read";
+        if (!MCP_SCOPES.includes(scope as McpScope)) return badRequest("scope must be 'read' or 'full'");
+        return json(createMcpKey(ctx.db, name, scope as McpScope), { status: 201 });
+      },
+    },
+    {
+      method: "DELETE",
+      pattern: /^\/api\/mcp\/keys\/([^/]+)$/,
+      paramNames: ["id"],
+      handler: (ctx) => {
+        if (isCrossSite(ctx.request)) return crossSiteRefused();
+        if (!revokeMcpKey(ctx.db, ctx.params.id!)) return notFound();
         return new Response(null, { status: 204 });
       },
     },

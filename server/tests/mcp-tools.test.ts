@@ -17,7 +17,7 @@ function fakeApi(responses: Record<string, ApiResult>) {
 
 async function connect(responses: Record<string, ApiResult>, allowed = (u: string) => u.startsWith("http://localhost:3000")) {
   const { api, calls } = fakeApi(responses);
-  const server = buildMcpServer({ api, isCallbackAllowed: allowed });
+  const server = buildMcpServer({ api, isCallbackAllowed: allowed }, "full");
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: "test", version: "1" });
