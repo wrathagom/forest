@@ -713,9 +713,28 @@ export type MobileListItem = {
   snippet: string | null;
   state: "working" | "waiting" | "done";
   lastActivity: number;
-  launchedVia: "mobile" | null;
+  launchedVia: "mobile" | "mcp" | null;
   forestActionable: boolean;
+  waiting: WaitInfo | null;
 };
+
+export type WaitReason = "idle" | "menu" | "permission" | "other";
+export type MenuQuestion = { question: string; header: string | null; options: string[]; multiSelect: boolean };
+export type WaitInfo = { waitId: string; reason: WaitReason; prompt: string | null; questions: MenuQuestion[] | null; at: number };
+export type SessionWaiting = { state: "working" | "waiting" | "stale" | null; ptySessionId: string | null; waiting: WaitInfo | null };
+
+export async function getSessionWaiting(sessionId: string): Promise<SessionWaiting> {
+  return unwrap(await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/waiting`), "session waiting");
+}
+
+export async function answerSessionChoice(sessionId: string, answers: Record<string, string | string[]>): Promise<void> {
+  await unwrap(
+    await fetch(`/api/agent-sessions/${encodeURIComponent(sessionId)}/answer`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers }),
+    }),
+    "answer",
+  );
+}
 
 export type MobileSessionsResponse = {
   needsYou: MobileListItem[];

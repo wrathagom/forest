@@ -11,9 +11,9 @@ vi.mock("../src/api", () => ({ fetchMobileSessions }));
 import SessionList from "../src/pages/mobile/SessionList";
 
 const sample = (over: Partial<MobileSessionsResponse> = {}): MobileSessionsResponse => ({
-  needsYou: [{ sessionId: "a", projectId: "p", projectName: "api", label: "add a migration", snippet: "Want me to run it on staging?", state: "waiting", lastActivity: Date.now() - 4 * 60_000, launchedVia: "mobile", forestActionable: true }],
-  working: [{ sessionId: "b", projectId: "p2", projectName: "dotfiles", label: "refactor the install script", snippet: null, state: "working", lastActivity: Date.now() - 60_000, launchedVia: "mobile", forestActionable: true }],
-  recent: [{ sessionId: "c", projectId: "p", projectName: "api", label: "fix the flaky auth test", snippet: null, state: "done", lastActivity: Date.now() - 3_600_000, launchedVia: null, forestActionable: true }],
+  needsYou: [{ sessionId: "a", projectId: "p", projectName: "api", label: "add a migration", snippet: "Want me to run it on staging?", state: "waiting", lastActivity: Date.now() - 4 * 60_000, launchedVia: "mobile", forestActionable: true, waiting: null }],
+  working: [{ sessionId: "b", projectId: "p2", projectName: "dotfiles", label: "refactor the install script", snippet: null, state: "working", lastActivity: Date.now() - 60_000, launchedVia: "mobile", forestActionable: true, waiting: null }],
+  recent: [{ sessionId: "c", projectId: "p", projectName: "api", label: "fix the flaky auth test", snippet: null, state: "done", lastActivity: Date.now() - 3_600_000, launchedVia: null, forestActionable: true, waiting: null }],
   ...over,
 });
 

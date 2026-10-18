@@ -5,8 +5,11 @@ import type { AgentSessionDetail } from "../src/api";
 const navigate = vi.fn();
 vi.mock("@solidjs/router", () => ({ useParams: () => ({ sid: "s1" }), useNavigate: () => navigate }));
 
-const { getAgentSessionDetail, replyToSession, markSessionDone } = vi.hoisted(() => ({ getAgentSessionDetail: vi.fn(), replyToSession: vi.fn(), markSessionDone: vi.fn() }));
-vi.mock("../src/api", () => ({ getAgentSessionDetail, replyToSession, markSessionDone }));
+const { getAgentSessionDetail, replyToSession, markSessionDone, getSessionWaiting, answerSessionChoice } = vi.hoisted(() => ({
+  getAgentSessionDetail: vi.fn(), replyToSession: vi.fn(), markSessionDone: vi.fn(),
+  getSessionWaiting: vi.fn(), answerSessionChoice: vi.fn(),
+}));
+vi.mock("../src/api", () => ({ getAgentSessionDetail, replyToSession, markSessionDone, getSessionWaiting, answerSessionChoice }));
 
 import SessionDetail from "../src/pages/mobile/SessionDetail";
 
@@ -20,7 +23,12 @@ const detail = (): AgentSessionDetail => ({
   events: [],
 });
 
-beforeEach(() => { navigate.mockReset(); getAgentSessionDetail.mockReset(); replyToSession.mockReset(); markSessionDone.mockReset(); });
+const idle = { state: "waiting", ptySessionId: "pty-1", waiting: { waitId: "w1", reason: "idle", prompt: "Run it on staging?", questions: null, at: 1 } };
+beforeEach(() => {
+  navigate.mockReset(); getAgentSessionDetail.mockReset(); replyToSession.mockReset(); markSessionDone.mockReset();
+  getSessionWaiting.mockReset(); answerSessionChoice.mockReset();
+  getSessionWaiting.mockResolvedValue(idle);
+});
 
 test("renders the last assistant message, a tools/tokens line, and a reply box", async () => {
   getAgentSessionDetail.mockResolvedValue(detail());
@@ -130,4 +138,48 @@ test.skip("a transient poll failure after data loaded does not blank the page", 
   } finally {
     vi.useRealTimers();
   }
+});
+
+const menu = (questions: Array<{ question: string; options: string[]; multiSelect: boolean }>) => ({
+  state: "waiting", ptySessionId: "pty-1",
+  waiting: { waitId: "w2", reason: "menu", prompt: null, at: 1, questions: questions.map((q) => ({ header: null, ...q })) },
+});
+
+test("shows the waiting reason", async () => {
+  getAgentSessionDetail.mockResolvedValue(detail());
+  const { container } = render(() => <SessionDetail />);
+  await waitFor(() => expect(container.querySelector(".m-reason")?.textContent).toMatch(/waiting for your reply/i));
+});
+
+test("a single-question menu renders options as buttons; tapping one answers it", async () => {
+  getAgentSessionDetail.mockResolvedValue(detail());
+  getSessionWaiting.mockResolvedValue(menu([{ question: "Pick a color", options: ["Red", "Blue"], multiSelect: false }]));
+  answerSessionChoice.mockResolvedValue(undefined);
+  const { container } = render(() => <SessionDetail />);
+  await waitFor(() => expect([...container.querySelectorAll(".m-option")].map((b) => b.textContent)).toEqual(["Red", "Blue"]));
+  expect(container.querySelector("textarea")).toBeNull(); // no free-text reply box while a menu is open
+  fireEvent.click([...container.querySelectorAll(".m-option")][1]!);
+  fireEvent.click([...container.querySelectorAll("button")].find((b) => /send answer/i.test(b.textContent ?? ""))!);
+  await waitFor(() => expect(answerSessionChoice).toHaveBeenCalledWith("s1", { "Pick a color": "Blue" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith("/m"));
+});
+
+test("multi-select toggles and sends a list", async () => {
+  getAgentSessionDetail.mockResolvedValue(detail());
+  getSessionWaiting.mockResolvedValue(menu([{ question: "Pick toppings", options: ["Cheese", "Ham", "Olives"], multiSelect: true }]));
+  answerSessionChoice.mockResolvedValue(undefined);
+  const { container } = render(() => <SessionDetail />);
+  await waitFor(() => expect(container.querySelectorAll(".m-option").length).toBe(3));
+  const opts = [...container.querySelectorAll(".m-option")];
+  fireEvent.click(opts[0]!); fireEvent.click(opts[2]!); fireEvent.click(opts[2]!); fireEvent.click(opts[1]!);
+  fireEvent.click([...container.querySelectorAll("button")].find((b) => /send answer/i.test(b.textContent ?? ""))!);
+  await waitFor(() => expect(answerSessionChoice).toHaveBeenCalledWith("s1", { "Pick toppings": ["Cheese", "Ham"] }));
+});
+
+test("a permission prompt hides the reply box and points to the terminal", async () => {
+  getAgentSessionDetail.mockResolvedValue(detail());
+  getSessionWaiting.mockResolvedValue({ state: "waiting", ptySessionId: "pty-1", waiting: { waitId: "w3", reason: "permission", prompt: "Claude needs your permission", questions: null, at: 1 } });
+  const { container } = render(() => <SessionDetail />);
+  await waitFor(() => expect(container.textContent).toMatch(/approve it in the terminal/i));
+  expect(container.querySelector("textarea")).toBeNull();
 });
