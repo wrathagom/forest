@@ -7,7 +7,14 @@ type Logger = (level: string, msg: string, meta?: Record<string, unknown>) => vo
 export const BACKOFF_MS = [1_000, 5_000, 30_000, 120_000] as const;
 const SEND_TIMEOUT_MS = 10_000;
 
-/** Callbacks only go to allowlisted `host[:port]`s over http(s). */
+const effectivePort = (u: URL) => u.port || (u.protocol === "https:" ? "443" : "80");
+
+/**
+ * Callbacks only go to allowlisted `host[:port]`s over http(s). Ports compare
+ * by effective value, so `localhost:80` matches `http://localhost/`. Each entry
+ * is parsed as a URL authority under the callback's own scheme; entries that
+ * carry a path, userinfo, or whitespace never match.
+ */
 export function isAllowedCallback(url: string, hosts: string[]): boolean {
   let u: URL;
   try {
@@ -16,8 +23,17 @@ export function isAllowedCallback(url: string, hosts: string[]): boolean {
     return false;
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-  const host = u.host.toLowerCase();
-  return hosts.some((h) => h.trim().toLowerCase() === host);
+  return hosts.some((raw) => {
+    const h = raw.trim();
+    if (!h || /[\s/@]/.test(h)) return false;
+    let a: URL;
+    try {
+      a = new URL(`${u.protocol}//${h}`);
+    } catch {
+      return false;
+    }
+    return a.hostname === u.hostname && effectivePort(a) === effectivePort(u);
+  });
 }
 
 export type CallbackDeps = {
@@ -89,7 +105,9 @@ export class CallbackDispatcher {
     const cb = this.lookup(sessionId);
     if (!cb) return;
     const s = this.deps.describeSession(sessionId);
-    const waitId = `${sessionId}:ended`;
+    // Timestamped: a session resumed after it ended can end again, and each
+    // exit is its own event (a constant id would be INSERT-OR-IGNOREd).
+    const waitId = `${sessionId}:ended:${this.now()}`;
     this.enqueue(waitId, sessionId, cb.url, {
       event: "session.ended", waitId, sessionId, projectId: s.projectId, projectName: s.projectName, context: cb.context,
     });
@@ -133,6 +151,8 @@ export class CallbackDispatcher {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: row.payload,
+        // An allowlisted host must not bounce the event somewhere else.
+        redirect: "error",
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
       ok = res.ok;

@@ -39,6 +39,19 @@ describe("isAllowedCallback", () => {
     expect(isAllowedCallback("not a url", ["localhost:3000"])).toBe(false);
     expect(isAllowedCallback("http://localhost:3000/x", [])).toBe(false);
   });
+
+  test("compares the effective port (80/443 when omitted)", () => {
+    expect(isAllowedCallback("http://localhost/x", ["localhost:80"])).toBe(true);
+    expect(isAllowedCallback("http://localhost:80/x", ["localhost"])).toBe(true);
+    expect(isAllowedCallback("https://hooks.example/x", ["hooks.example:443"])).toBe(true);
+    expect(isAllowedCallback("https://hooks.example/x", ["hooks.example"])).toBe(true);
+    expect(isAllowedCallback("http://hooks.example/x", ["hooks.example:443"])).toBe(false);
+    expect(isAllowedCallback("http://localhost:3000/x", ["localhost"])).toBe(false);
+  });
+
+  test("userinfo can't smuggle an allowlisted host", () => {
+    expect(isAllowedCallback("http://localhost:3000@evil.com/", ["localhost:3000"])).toBe(false);
+  });
 });
 
 describe("CallbackDispatcher", () => {
@@ -119,6 +132,30 @@ describe("CallbackDispatcher", () => {
     b.d.register("s1", "http://localhost:3000/hook", "ctx");
     b.d.onEnded("s1");
     await b.d.tick();
-    expect(b.calls[0]!.body).toEqual({ event: "session.ended", waitId: "s1:ended", sessionId: "s1", projectId: "p1", projectName: "proj", context: "ctx" });
+    expect(b.calls[0]!.body).toEqual({ event: "session.ended", waitId: "s1:ended:1000000", sessionId: "s1", projectId: "p1", projectName: "proj", context: "ctx" });
+  });
+
+  test("a resumed session that ends again sends a second session.ended", async () => {
+    const b = build();
+    b.d.register("s1", "http://localhost:3000/hook", null);
+    b.d.onEnded("s1");
+    await b.d.tick();
+    b.advance(60_000);
+    b.d.onEnded("s1");
+    await b.d.tick();
+    expect(b.calls.map((c) => c.body.event)).toEqual(["session.ended", "session.ended"]);
+  });
+
+  test("callbacks are sent with redirect: error", async () => {
+    const db = openDb(":memory:");
+    let init: RequestInit | undefined;
+    const d = new CallbackDispatcher({
+      db, now: () => 0, describeSession: () => ({ projectId: null, projectName: null }),
+      fetch: (async (_u: string, i: RequestInit) => { init = i; return new Response(null, { status: 200 }); }) as unknown as typeof fetch,
+    });
+    d.register("s1", "http://localhost:3000/hook", null);
+    d.onWaiting("s1", info());
+    await d.tick();
+    expect(init?.redirect).toBe("error");
   });
 });
