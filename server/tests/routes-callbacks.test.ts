@@ -42,6 +42,17 @@ describe("POST /api/agent-sessions/:sid/callback", () => {
     expect((b.sent[0] as { context: string }).context).toBe("t-1");
   });
 
+  test("fires immediately for a session still waiting after the idle prune (stale, not ended)", async () => {
+    const b = build();
+    b.live.applyHookEvent({ agentSessionId: SID, event: "stop", cwd: "/p", parentSessionId: null, projectId: null, projectName: null, worktreeLabel: null, branch: null, profile: null, lastUserMsg: null, ptySessionId: "pty-1", at: 1 });
+    b.waiting.apply("stop", stopIdle, 1);
+    b.live.prune(1 + 16 * 60_000);
+    expect(b.live.getEntry(SID)!.state).toBe("stale");
+    expect((await b.call({ url: "http://localhost:3000/forest" })).status).toBe(204);
+    await b.callbacks.tick();
+    expect(b.sent).toHaveLength(1);
+  });
+
   test("missing url → 400", async () => {
     const b = build();
     expect((await b.call({})).status).toBe(400);

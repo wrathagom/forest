@@ -1,3 +1,5 @@
+import type { WaitInfo } from "./waiting";
+
 export type LiveState = "working" | "waiting" | "stale";
 export type AgentKind = "claude" | "codex";
 
@@ -6,6 +8,16 @@ export type LaunchedVia = "mobile" | "mcp";
 
 export function asLaunchedVia(v: unknown): LaunchedVia | null {
   return v === "mobile" || v === "mcp" ? v : null;
+}
+
+/**
+ * Is this live session blocked on a human right now? `waiting`, or `stale` from
+ * the idle prune while its process is still up and an episode is still open
+ * (nobody answered for 15 min — it's still waiting).
+ */
+export function awaitsInput(entry: Pick<LiveEntry, "state" | "endedAt"> | undefined, wait: WaitInfo | null): boolean {
+  if (!entry || entry.endedAt !== null) return false;
+  return entry.state === "waiting" || (entry.state === "stale" && wait !== null);
 }
 
 export type LiveEntry = {

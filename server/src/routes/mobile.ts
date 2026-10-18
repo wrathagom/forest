@@ -3,7 +3,7 @@ import type { Route } from "../server";
 import { DriverError, PERMISSION_MODES, type AgentDriver, type PermissionMode } from "../sessions/driver";
 import type { Vault, SessionRow } from "../sessions/vault";
 import type { LiveAgentSessions, LiveEntry, LaunchedVia } from "../sessions/live";
-import { asLaunchedVia } from "../sessions/live";
+import { asLaunchedVia, awaitsInput } from "../sessions/live";
 import type { WaitingTracker, WaitInfo } from "../sessions/waiting";
 
 export type MobileRoutesDeps = {
@@ -142,7 +142,7 @@ export function mobileRoutes(deps: MobileRoutesDeps): Route[] {
         const live = deps.liveSessions.list(20).filter((e) => !dismissed(e.agentSessionId));
         const working = live.filter((e) => e.state === "working").map((e) => fromLive(e, "working"));
         const needsYouLive = live
-          .filter((e) => e.state === "waiting" && (!!e.ptySessionId || isMobile(e.launchedVia)))
+          .filter((e) => awaitsInput(e, deps.waiting.get(e.agentSessionId)) && (!!e.ptySessionId || isMobile(e.launchedVia)))
           .map((e) => fromLive(e, "waiting"));
         const seen = new Set<string>([...working, ...needsYouLive].map((i) => i.sessionId));
         const recentRows = deps.vault.recentSessions(20);

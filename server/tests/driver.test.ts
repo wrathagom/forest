@@ -113,6 +113,29 @@ describe("AgentDriver.reply", () => {
     expect(b.sessions.writes.get("pty-1")).toEqual(["yes please", "\r"]);
   });
 
+  test("a session still waiting after the 15-min idle prune (stale, PTY alive) is replyable", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.hook(sessionId, "stop");
+    b.waiting.apply("stop", { ...stopIdle, session_id: sessionId });
+    b.live.prune(Date.now() + 16 * 60_000);
+    expect(b.live.getEntry(sessionId)!.state).toBe("stale");
+    const out = await b.driver.reply({ sessionId, text: "yes" });
+    expect(out).toEqual({ delivered: true, resumed: false, ptySessionId: "pty-1" });
+    expect(b.sessions.writes.get("pty-1")).toEqual(["yes", "\r"]);
+    expect(b.sessions.created).toHaveLength(1);
+  });
+
+  test("a menu still open after the idle prune can be answered", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.hook(sessionId, "pretooluse", { toolName: "AskUserQuestion" });
+    b.waiting.apply("pretooluse", { ...preToolUseSingle, session_id: sessionId });
+    b.live.prune(Date.now() + 16 * 60_000);
+    await b.driver.answerChoice({ sessionId, answers: { "Pick a color": "Blue" } });
+    expect(b.sessions.writes.get("pty-1")).toEqual(["2"]);
+  });
+
   test("busy while working", async () => {
     const b = build();
     const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });

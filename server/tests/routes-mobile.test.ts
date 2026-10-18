@@ -255,4 +255,16 @@ describe("mobile routes", () => {
     const body = await (await b.get(/api.*m.*sessions/).handler(ctx(b.db, new Request("http://x/api/m/sessions")))).json() as { needsYou: Array<{ sessionId: string; waiting: { reason: string } | null }> };
     expect(body.needsYou.find((i) => i.sessionId === sessionId)!.waiting!.reason).toBe("idle");
   });
+
+  test("a session still waiting after the idle prune (stale, PTY alive) stays in needsYou with its waiting info", async () => {
+    const b = build();
+    const { sessionId } = await (await b.post(/agent-runs/).handler(ctx(b.db, launchReq(b.projectId, { prompt: "go", permissionMode: "plan", launchedVia: "mcp" })))).json() as { sessionId: string };
+    b.liveSessions.applyHookEvent({ agentSessionId: sessionId, event: "stop", cwd: b.projPath, parentSessionId: null, projectId: b.projectId, projectName: "proj", worktreeLabel: null, branch: null, profile: null, lastUserMsg: null, ptySessionId: null, at: Date.now() });
+    b.waiting.apply("stop", { ...stopIdle, session_id: sessionId });
+    b.liveSessions.prune(Date.now() + 16 * 60_000);
+    const body = await (await b.get(/api.*m.*sessions/).handler(ctx(b.db, new Request("http://x/api/m/sessions")))).json() as { needsYou: Array<{ sessionId: string; state: string; waiting: { reason: string } | null }> };
+    const item = body.needsYou.find((i) => i.sessionId === sessionId)!;
+    expect(item.state).toBe("waiting");
+    expect(item.waiting!.reason).toBe("idle");
+  });
 });

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { Vault } from "./vault";
 import type { LiveAgentSessions, LaunchedVia } from "./live";
-import { asLaunchedVia } from "./live";
+import { asLaunchedVia, awaitsInput } from "./live";
 import type { WaitingTracker } from "./waiting";
 import { classifyCwd } from "./scanner";
 import {
@@ -117,8 +117,8 @@ export class AgentDriver {
     if (live) {
       const { entry, pty } = live;
       this.assertNotStarting(input.sessionId);
-      if (entry.state !== "waiting") throw new DriverError("busy", "session is busy — reply once it's waiting on you");
       const w = this.deps.waiting.get(input.sessionId);
+      if (!awaitsInput(entry, w)) throw new DriverError("busy", "session is busy — reply once it's waiting on you");
       if (w?.reason === "menu") throw new DriverError("wrong_kind", "session is showing a menu — use answer_choice");
       if (w?.reason === "permission") {
         throw new DriverError("wrong_kind", "session is asking for permission — approve it in the Forest terminal or on mobile");
@@ -141,7 +141,7 @@ export class AgentDriver {
     const live = this.livePty(input.sessionId);
     if (live) this.assertNotStarting(input.sessionId);
     const w = this.deps.waiting.get(input.sessionId);
-    if (!live || live.entry.state !== "waiting" || w?.reason !== "menu" || !w.questions) {
+    if (!live || !awaitsInput(live.entry, w) || w?.reason !== "menu" || !w.questions) {
       throw new DriverError("wrong_kind", "session isn't showing a menu — use reply_to_session");
     }
     let keys: string[];

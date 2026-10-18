@@ -4,7 +4,7 @@ import { getMcpConfig } from "../store/config";
 import { isCrossSite, crossSiteRefused } from "./mcp-config";
 import { isAllowedCallback, type CallbackDispatcher } from "../sessions/callbacks";
 import type { WaitingTracker } from "../sessions/waiting";
-import type { LiveAgentSessions } from "../sessions/live";
+import { awaitsInput, type LiveAgentSessions } from "../sessions/live";
 
 export type CallbackRouteDeps = {
   callbacks: Pick<CallbackDispatcher, "register" | "onWaiting">;
@@ -34,7 +34,7 @@ export function callbackRoutes(deps: CallbackRouteDeps): Route[] {
         deps.callbacks.register(sid, body.url, context);
         // Already waiting (e.g. a fast first turn)? Deliver the current episode now.
         const w = deps.waiting.get(sid);
-        if (w && deps.liveSessions.getEntry(sid)?.state === "waiting") deps.callbacks.onWaiting(sid, w);
+        if (w && awaitsInput(deps.liveSessions.getEntry(sid), w)) deps.callbacks.onWaiting(sid, w);
         return new Response(null, { status: 204 });
       },
     },
