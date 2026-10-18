@@ -6,6 +6,11 @@ type Logger = (level: string, msg: string, meta?: Record<string, unknown>) => vo
 /** Delays before retries 2..5; attempt 1 is immediate. */
 export const BACKOFF_MS = [1_000, 5_000, 30_000, 120_000] as const;
 const SEND_TIMEOUT_MS = 10_000;
+const DAY_MS = 86_400_000;
+/** Finished (delivered/failed) deliveries are kept this long for debugging. */
+const DELIVERY_RETENTION_MS = 7 * DAY_MS;
+/** A registration with nothing pending is forgotten after this long. */
+const REGISTRATION_RETENTION_MS = 30 * DAY_MS;
 
 const effectivePort = (u: URL) => u.port || (u.protocol === "https:" ? "443" : "80");
 
@@ -180,8 +185,26 @@ export class CallbackDispatcher {
       .run(attempts, now + BACKOFF_MS[attempts - 1]!, now, row.wait_id);
   }
 
+  /** Drop finished deliveries older than 7 days and registrations older than 30 days with nothing pending. */
+  prune(now: number = this.now()): void {
+    this.deps.db
+      .query("DELETE FROM callback_deliveries WHERE status IN ('delivered', 'failed') AND updated_at < ?")
+      .run(now - DELIVERY_RETENTION_MS);
+    this.deps.db
+      .query(
+        `DELETE FROM session_callbacks WHERE created_at < ? AND NOT EXISTS (
+           SELECT 1 FROM callback_deliveries d WHERE d.session_id = session_callbacks.session_id AND d.status = 'pending')`,
+      )
+      .run(now - REGISTRATION_RETENTION_MS);
+  }
+
   start(intervalMs = 1_000): void {
     if (this.timer) return;
+    try {
+      this.prune();
+    } catch (err) {
+      this.deps.log?.("warn", "callback: prune failed", { detail: (err as Error).message });
+    }
     this.timer = setInterval(() => void this.tick(), intervalMs);
   }
 

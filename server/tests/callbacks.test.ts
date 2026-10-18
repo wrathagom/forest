@@ -169,4 +169,26 @@ describe("CallbackDispatcher", () => {
     await d.tick();
     expect(init?.redirect).toBe("error");
   });
+
+  test("prune drops old finished deliveries and old idle registrations, keeps the rest", () => {
+    const b = build();
+    const DAY = 86_400_000;
+    const now = 100 * DAY;
+    const del = b.db.query(
+      `INSERT INTO callback_deliveries (wait_id, session_id, url, payload, status, attempts, next_attempt_at, updated_at)
+       VALUES (?, ?, 'http://x', '{}', ?, 1, 0, ?)`,
+    );
+    del.run("old-delivered", "s-old", "delivered", now - 8 * DAY);
+    del.run("old-failed", "s-old", "failed", now - 8 * DAY);
+    del.run("new-delivered", "s-new", "delivered", now - 6 * DAY);
+    del.run("old-pending", "s-pending", "pending", now - 40 * DAY);
+    const reg = b.db.query("INSERT INTO session_callbacks (session_id, url, context, created_at) VALUES (?, 'http://x', NULL, ?)");
+    reg.run("s-old", now - 31 * DAY);
+    reg.run("s-pending", now - 31 * DAY);
+    reg.run("s-new", now - 29 * DAY);
+    b.d.prune(now);
+    const ids = (sql: string) => b.db.query<{ id: string }, []>(sql).all().map((r) => r.id).sort();
+    expect(ids("SELECT wait_id AS id FROM callback_deliveries")).toEqual(["new-delivered", "old-pending"]);
+    expect(ids("SELECT session_id AS id FROM session_callbacks")).toEqual(["s-new", "s-pending"]);
+  });
 });
