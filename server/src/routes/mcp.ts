@@ -4,32 +4,39 @@ import { json } from "../server";
 import type { Route, RouteCtx } from "../server";
 import { getMcpConfig } from "../store/config";
 import { buildMcpServer, type ToolDeps } from "../mcp/tools";
+import { hasMcpKeys, mcpKeyScope, type McpScope } from "../store/mcp-keys";
 
-function tokenMatches(header: string | null, token: string): boolean {
-  const m = header?.match(/^Bearer\s+(.+)$/i);
-  if (!m) return false;
-  const a = Buffer.from(m[1]!.trim());
+function tokenMatches(presented: string, token: string): boolean {
+  const a = Buffer.from(presented);
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/** The scope a bearer header grants: the legacy Settings token is `full`; a named key carries its own. */
+function bearerScope(db: RouteCtx["db"], header: string | null, legacyToken: string | null): McpScope | null {
+  const presented = header?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  if (!presented) return null;
+  if (legacyToken && tokenMatches(presented, legacyToken)) return "full";
+  return mcpKeyScope(db, presented);
+}
+
 /**
  * The MCP endpoint. Stateless streamable HTTP: a fresh server + transport per
- * request (Spike 1). Unlike the rest of Forest it requires a bearer token, and
+ * request (Spike 1), built for the caller's scope. Unlike the rest of Forest it
+ * requires a bearer token (the Settings token, or a named key from /api/mcp/keys), and
  * it rejects browser Origins that aren't allowlisted (DNS-rebinding defense).
  * GET and DELETE are registered so they get the same auth checks, then 405.
  */
 export function mcpRoutes(deps: ToolDeps): Route[] {
   const handler = async (ctx: RouteCtx): Promise<Response> => {
     const cfg = getMcpConfig(ctx.db);
-    if (!cfg.token) {
-      return json({ error: "MCP is disabled — generate a token in Settings → Integrations" }, { status: 503 });
+    if (!cfg.token && !hasMcpKeys(ctx.db)) {
+      return json({ error: "MCP is disabled — generate a token or API key in Settings → Integrations" }, { status: 503 });
     }
     const origin = ctx.request.headers.get("origin");
     if (origin && !cfg.allowedOrigins.includes(origin)) return json({ error: "origin not allowed" }, { status: 403 });
-    if (!tokenMatches(ctx.request.headers.get("authorization"), cfg.token)) {
-      return json({ error: "unauthorized" }, { status: 401 });
-    }
+    const scope = bearerScope(ctx.db, ctx.request.headers.get("authorization"), cfg.token);
+    if (!scope) return json({ error: "unauthorized" }, { status: 401 });
     // Stateless: there is no standalone SSE stream (a GET would hold a
     // connection open that a per-request server never writes to) and no
     // session to DELETE. The SDK client treats 405 on either as "not offered".
@@ -39,7 +46,7 @@ export function mcpRoutes(deps: ToolDeps): Route[] {
         { status: 405, headers: { allow: "POST" } },
       );
     }
-    const server = buildMcpServer(deps);
+    const server = buildMcpServer(deps, scope);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     try {

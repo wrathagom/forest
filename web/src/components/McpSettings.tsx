@@ -1,9 +1,10 @@
 import { createSignal, Show, onMount } from "solid-js";
 import { fetchMcpConfig, saveMcpConfig, rotateMcpToken, disableMcp, type McpConfigView } from "../api";
+import McpKeys from "./McpKeys";
 
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
-/** Settings → Integrations → MCP: the token Sirdar authenticates with, and the allowlists. */
+/** Settings → Integrations → MCP: the token Sirdar authenticates with, named API keys, and the allowlists. */
 export default function McpSettings() {
   const [cfg, setCfg] = createSignal<McpConfigView | null>(null);
   const [freshToken, setFreshToken] = createSignal<string | null>(null);
@@ -40,7 +41,7 @@ export default function McpSettings() {
         {(c) => (
           <div style={{ display: "flex", "flex-direction": "column", gap: "0.6rem", "max-width": "40rem" }}>
             <p>
-              Endpoint: <code>{`${location.origin}/mcp`}</code> — {c().enabled ? `enabled (token ${c().tokenHint})` : "disabled"}
+              Endpoint: <code>{`${location.origin}/mcp`}</code> — full-access token {c().enabled ? `enabled (${c().tokenHint})` : "disabled"}
             </p>
             <Show when={freshToken()}>
               <p style={{ color: "var(--ok)" }}>
@@ -54,7 +55,7 @@ export default function McpSettings() {
               </button>
               <Show when={c().enabled}>
                 <button type="button" disabled={busy()} onClick={() => run(async () => { await disableMcp(); setFreshToken(null); await load(); })}>
-                  Disable
+                  Disable token
                 </button>
               </Show>
             </div>
@@ -76,6 +77,7 @@ export default function McpSettings() {
               <Show when={saved()}><span style={{ color: "var(--ok)" }}>Saved</span></Show>
             </div>
             <Show when={error()}><p style={{ color: "var(--error)" }}>{error()}</p></Show>
+            <McpKeys />
           </div>
         )}
       </Show>

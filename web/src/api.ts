@@ -974,3 +974,22 @@ export async function rotateMcpToken(): Promise<{ token: string }> {
 export async function disableMcp(): Promise<void> {
   await unwrap(await fetch("/api/mcp/token", { method: "DELETE" }), "disable mcp");
 }
+
+export type McpKeyScope = "read" | "full";
+export type McpKeyView = { id: string; name: string; scope: McpKeyScope; hint: string; createdAt: number };
+
+export async function fetchMcpKeys(): Promise<McpKeyView[]> {
+  return (await unwrap<{ keys: McpKeyView[] }>(await fetch("/api/mcp/keys"), "mcp keys")).keys;
+}
+
+/** The returned `key` is the only time the plaintext is available. */
+export async function createMcpKey(name: string, scope: McpKeyScope): Promise<McpKeyView & { key: string }> {
+  return unwrap(
+    await fetch("/api/mcp/keys", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, scope }) }),
+    "create mcp key",
+  );
+}
+
+export async function revokeMcpKey(id: string): Promise<void> {
+  await unwrap(await fetch(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: "DELETE" }), "revoke mcp key");
+}
