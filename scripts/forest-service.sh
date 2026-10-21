@@ -13,6 +13,10 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/forest"
 LOG_DIR="$DATA_DIR/logs"
 PORT="${FOREST_PORT:-52810}"
+# Every agent terminal's pty lives in the server, plus a git/docker/ps spawn per
+# scan. launchd's default soft limit (256) ran out and crashed it, taking every
+# terminal down with it.
+MAX_FILES=8192
 OS="$(uname -s)"
 
 DRY_RUN=0
@@ -86,6 +90,16 @@ render_plist() {
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>$MAX_FILES</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>$MAX_FILES</integer>
+  </dict>
   <key>StandardOutPath</key>
   <string>$LOG_DIR/forest.out.log</string>
   <key>StandardErrorPath</key>
@@ -109,6 +123,7 @@ Environment="FOREST_PORT=$PORT"
 Environment="FOREST_STATIC_DIR=$REPO_DIR/web/dist"
 Restart=always
 RestartSec=2
+LimitNOFILE=$MAX_FILES
 
 [Install]
 WantedBy=default.target

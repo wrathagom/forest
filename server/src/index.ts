@@ -37,6 +37,7 @@ import { resolveLaunchEnv } from "./sessions/claude-profile-resolver";
 import { SessionRegistry } from "./sessions/registry";
 import { nodePtyFactory } from "./sessions/pty";
 import { makeLogger } from "./log";
+import { handleUncaught } from "./crash-guard";
 import { Vault } from "./sessions/vault";
 import { AgentDetector } from "./sessions/agent-detect";
 import { installHooks } from "./sessions/hook-installer";
@@ -261,6 +262,9 @@ function shutdown(): void {
 process.on("SIGINT", () => { shutdown(); process.exit(0); });
 process.on("SIGTERM", () => { shutdown(); process.exit(0); });
 process.on("exit", shutdown);
+const crashDeps = { log, fatal: () => process.exit(1) };
+process.on("uncaughtException", (err) => handleUncaught(err, "exception", crashDeps));
+process.on("unhandledRejection", (err) => handleUncaught(err, "rejection", crashDeps));
 
 function configDirs() {
   return discoverClaudeConfigDirs(homedir());
