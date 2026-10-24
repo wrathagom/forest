@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildMcpServer } from "../src/mcp/tools";
+
+const BRIEF_HINT_PROBE = "not step-by-step commands";
 import type { Api, ApiResult } from "../src/mcp/api";
 
 type Call = { method: string; path: string; body?: unknown };
@@ -42,6 +44,18 @@ describe("tools/list", () => {
     expect(byName.lifecycle_start?.idempotentHint).toBe(true);
     expect(byName.lifecycle_stop?.idempotentHint).toBe(true);
     expect(byName.start_session?.destructiveHint).toBe(false);
+  });
+});
+
+describe("guidance", () => {
+  test("the server tells callers to brief sessions on outcomes, not steps", async () => {
+    const { client } = await connect({});
+    const guide = client.getInstructions() ?? "";
+    expect(guide).toMatch(/outcome/i);
+    expect(guide).toMatch(/don't dictate/i);
+    const { tools } = await client.listTools();
+    const desc = Object.fromEntries(tools.map((t) => [t.name, t.description ?? ""]));
+    for (const n of ["start_task", "start_session", "reply_to_session"]) expect(desc[n]).toContain(BRIEF_HINT_PROBE);
   });
 });
 

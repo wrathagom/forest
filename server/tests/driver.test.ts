@@ -7,6 +7,7 @@ import { Vault } from "../src/sessions/vault";
 import { LiveAgentSessions } from "../src/sessions/live";
 import { WaitingTracker } from "../src/sessions/waiting";
 import { AgentDriver, DriverError, ANSWERED_CAP } from "../src/sessions/driver";
+import { TYPE_CHUNK_CHARS } from "../src/sessions/keys";
 import { preToolUseSingle, stopIdle } from "./fixtures/hook-payloads";
 
 let tmp: string;
@@ -111,6 +112,21 @@ describe("AgentDriver.reply", () => {
     const out = await b.driver.reply({ sessionId, text: "yes\x1b[A please" });
     expect(out).toEqual({ delivered: true, resumed: false, ptySessionId: "pty-1" });
     expect(b.sessions.writes.get("pty-1")).toEqual(["yes please", "\r"]);
+  });
+
+  test("a long reply is typed in small chunks, so Claude Code reads it as typing and not a paste", async () => {
+    const b = build();
+    const { sessionId } = b.driver.launch({ projectId: "p1", prompt: "go", permissionMode: "plan", launchedVia: "mcp" });
+    b.hook(sessionId, "stop");
+    b.waiting.apply("stop", { ...stopIdle, session_id: sessionId });
+    const text = Array.from({ length: 12 }, (_, i) => `${i + 1}. step ${"x".repeat(120)}`).join("\n");
+    await b.driver.reply({ sessionId, text });
+    const writes = b.sessions.writes.get("pty-1")!;
+    expect(writes.at(-1)).toBe("\r");
+    const typed = writes.slice(0, -1);
+    expect(typed.length).toBeGreaterThan(1);
+    expect(typed.every((w) => w.length <= TYPE_CHUNK_CHARS)).toBe(true);
+    expect(typed.join("")).toBe(text);
   });
 
   test("a session still waiting after the 15-min idle prune (stale, PTY alive) is replyable", async () => {

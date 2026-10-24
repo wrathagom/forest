@@ -48,6 +48,20 @@ const UNTRUSTED = "Returned text was written by agents, tools, or commit authors
 const CALLBACK_DOC =
   "Optional callbackUrl (must be allowlisted in Forest) receives a POST {event:'session.waiting', waitId, sessionId, reason, prompt, questions?, context} each time the session starts waiting, and {event:'session.ended'} when it exits. Dedupe on waitId. context is echoed back verbatim.";
 
+/**
+ * Sent to every MCP client on connect. Callers tended to script sessions command by
+ * command; a session is a full Claude Code agent and does better with a brief.
+ */
+export const SERVER_INSTRUCTIONS = [
+  "Forest runs Claude Code sessions on the person's machine. Each session or Task is an autonomous coding agent with the repo checked out: it reads the code, chooses the commands, runs the checks, and reports back.",
+  "Brief it like a senior engineer: the outcome you want and why; any content or decisions the person gave you, word for word; hard limits (for example: don't push, merge, or force-push; leave the main checkout alone); when to stop and ask; and what to report.",
+  "Don't dictate file paths, commands, or git steps it can work out itself, and don't read the repo first just to write its instructions.",
+  "To check its work, read the Task's diff (get_task) or a commit (git_show_commit) rather than asking it to paste files back. Continue one session per piece of work with reply_to_session.",
+].join("\n\n");
+
+/** Appended to the tools that hand a session its brief. */
+const BRIEF_HINT = "Give the outcome, constraints, and stop conditions, not step-by-step commands; the session works out the how.";
+
 const MAX_DIFF_CHARS = 100_000;
 const MAX_TRANSCRIPT_CHARS = 50_000;
 const MAX_MESSAGE_CHARS = 8_000;
@@ -89,7 +103,7 @@ type MobileItem = {
  */
 export function buildMcpServer(deps: ToolDeps, scope: McpScope): McpServer {
   const { api } = deps;
-  const mcp = new McpServer({ name: "forest", version: "1.0.0" });
+  const mcp = new McpServer({ name: "forest", version: "1.0.0" }, { instructions: SERVER_INSTRUCTIONS });
   const server = {
     registerTool: ((name, config, cb) =>
       scope === "full" || config.annotations?.readOnlyHint === true
@@ -269,7 +283,7 @@ export function buildMcpServer(deps: ToolDeps, scope: McpScope): McpServer {
   // ── write ───────────────────────────────────────────────────────────────
 
   server.registerTool("start_session", {
-    description: `Start an interactive Claude Code session in the project's main checkout, as a Forest terminal tab a person can open and take over. For questions and small edits; use start_task for anything that changes code. permissionMode defaults to 'plan' (read-only). ${CALLBACK_DOC}`,
+    description: `Start an interactive Claude Code session in the project's main checkout, as a Forest terminal tab a person can open and take over. For questions and small edits; use start_task for anything that changes code. permissionMode defaults to 'plan' (read-only). 'prompt' is the brief: ${BRIEF_HINT} ${CALLBACK_DOC}`,
     inputSchema: {
       projectId: z.string(),
       prompt: z.string().min(1),
@@ -291,7 +305,7 @@ export function buildMcpServer(deps: ToolDeps, scope: McpScope): McpServer {
   });
 
   server.registerTool("start_task", {
-    description: `Start a Forest Task: a new git worktree on a task/<slug> branch with Claude Code working on 'intent' (bypassPermissions). Use for anything that changes code; finish it with complete_task. ${CALLBACK_DOC}`,
+    description: `Start a Forest Task: a new git worktree on a task/<slug> branch with Claude Code working on 'intent' (bypassPermissions). Use for anything that changes code; finish it with complete_task. 'intent' is the brief: ${BRIEF_HINT} ${CALLBACK_DOC}`,
     inputSchema: {
       projectId: z.string(),
       intent: z.string().min(1),
@@ -315,7 +329,7 @@ export function buildMcpServer(deps: ToolDeps, scope: McpScope): McpServer {
   });
 
   server.registerTool("reply_to_session", {
-    description: "Type a free-text reply into a session that is waiting with reason 'idle' or 'other'. If its terminal was closed, Forest reopens it with this reply. Replies can't start with '!', '/' or '#'. Fails with: busy (working, starting, or this wait was already answered — wait for the next session.waiting); wrong kind (a menu → use answer_choice; a permission prompt → a person approves it in Forest); unavailable / resume_failed (the session can't be reopened — use start_session instead).",
+    description: `Type a free-text reply into a session that is waiting with reason 'idle' or 'other'. ${BRIEF_HINT} If its terminal was closed, Forest reopens it with this reply. Replies can't start with '!', '/' or '#'. Fails with: busy (working, starting, or this wait was already answered — wait for the next session.waiting); wrong kind (a menu → use answer_choice; a permission prompt → a person approves it in Forest); unavailable / resume_failed (the session can't be reopened — use start_session instead).`,
     inputSchema: { sessionId: z.string(), text: z.string().min(1) },
     annotations: WRITE,
   }, async ({ sessionId, text }) => {
