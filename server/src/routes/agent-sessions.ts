@@ -25,6 +25,12 @@ export type RouteDeps = {
   summarizer?: SessionSummarizer;
 };
 
+/** `?limit=` for the live list: default 10, clamped to 1..50. */
+function liveLimit(raw: string | null): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  return Number.isFinite(n) ? Math.min(50, Math.max(1, n)) : 10;
+}
+
 export function agentSessionsRoutes(deps: RouteDeps): Route[] {
   return [
     {
@@ -102,15 +108,17 @@ export function agentSessionsRoutes(deps: RouteDeps): Route[] {
       // below — `live` would otherwise match `([^/]+)`.
       method: "GET",
       pattern: /^\/api\/agent-sessions\/live$/,
-      // the session bar surfaces at most ~10 live sessions. Filter dismissed ones
-      // out (the user removed them from the bar) — mirrors the mobile list route,
-      // which is the only other place dismissals were honored. Over-fetch then slice
-      // so a dismissed entry doesn't cost a visible slot.
-      handler: () => {
+      // the session bar surfaces ~10 live sessions; the side pane asks for more
+      // via ?limit= (clamped to 1..50). Filter dismissed ones out (the user
+      // removed them from the bar) — mirrors the mobile list route, which is the
+      // only other place dismissals were honored. Over-fetch then slice so a
+      // dismissed entry doesn't cost a visible slot.
+      handler: (ctx) => {
         const live = deps.liveSessions;
         if (!live) return json({ sessions: [] });
+        const limit = liveLimit(ctx.url.searchParams.get("limit"));
         return json({
-          sessions: live.list(20).filter((e) => !live.isDismissed(e.agentSessionId)).slice(0, 10),
+          sessions: live.list(limit * 2).filter((e) => !live.isDismissed(e.agentSessionId)).slice(0, limit),
         });
       },
     },

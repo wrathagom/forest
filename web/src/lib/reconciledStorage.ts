@@ -11,13 +11,20 @@ import { createStore, reconcile, unwrap } from "solid-js/store";
  * does nothing, and open card menus snap shut.
  */
 export function reconciledStorage<T>(value: T | undefined): Signal<T | undefined> {
-  const [store, setStore] = createStore({ value });
-  return [
-    () => store.value,
-    (v: unknown) => {
-      const next = typeof v === "function" ? v(unwrap(store).value) : v;
-      setStore("value", reconcile(next as T));
-      return store.value;
-    },
-  ] as Signal<T | undefined>;
+  return reconciledStorageBy<T>("id")(value);
+}
+
+/** reconciledStorage for rows identified by some field other than `id`. */
+export function reconciledStorageBy<T>(key: string) {
+  return (value: T | undefined): Signal<T | undefined> => {
+    const [store, setStore] = createStore({ value });
+    return [
+      () => store.value,
+      (v: unknown) => {
+        const next = typeof v === "function" ? v(unwrap(store).value) : v;
+        setStore("value", reconcile(next as T, { key }));
+        return store.value;
+      },
+    ] as Signal<T | undefined>;
+  };
 }

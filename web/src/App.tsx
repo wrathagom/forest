@@ -3,8 +3,9 @@ import { A, useLocation, type RouteSectionProps } from "@solidjs/router";
 import { fetchProjects } from "./api";
 import { ProjectsContext } from "./projects-context";
 import { reconciledStorage } from "./lib/reconciledStorage";
-import { autoRefresh } from "./lib/preferences";
+import { autoRefresh, sessionsLocation } from "./lib/preferences";
 import SessionBar from "./components/SessionBar";
+import SessionsPane from "./components/SessionsPane";
 import CaffeinateButton from "./components/CaffeinateButton";
 
 export default function App(props: RouteSectionProps) {
@@ -35,10 +36,18 @@ export default function App(props: RouteSectionProps) {
               failed to load projects: {(projects.error as Error)?.message ?? "unknown error"}
             </div>
           </Show>
-          <main class="app-main">
-            {props.children}
-          </main>
-          <SessionBar />
+          <div class="app-body">
+            <Show when={sessionsLocation() === "left"}>
+              <SessionsPane />
+            </Show>
+            <main class="app-main">
+              {props.children}
+            </main>
+          </div>
+          {/* anything but "left" (incl. a stale stored value) gets the bar */}
+          <Show when={sessionsLocation() !== "left"}>
+            <SessionBar />
+          </Show>
         </div>
       </Show>
     </ProjectsContext.Provider>

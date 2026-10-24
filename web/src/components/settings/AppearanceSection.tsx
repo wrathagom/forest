@@ -1,6 +1,7 @@
 import { For, Show } from "solid-js";
 import { THEMES } from "../../lib/themes/index";
 import { setTheme, themeId } from "../../lib/themes/current";
+import { sessionsLocation, setSessionsLocation } from "../../lib/preferences";
 import type { Theme, ThemeScheme } from "../../lib/themes/types";
 
 // Two groups, dark then light: a light theme must not ambush someone scanning
@@ -58,6 +59,23 @@ export default function AppearanceSection() {
           </div>
         )}
       </For>
+      <div class="session-location">
+        <div class="session-location-name">session list</div>
+        <div class="preset-group" role="group" aria-label="session list location">
+          <For each={[["bottom", "bottom bar"], ["left", "left pane"]] as const}>
+            {([loc, label]) => (
+              <button
+                type="button"
+                class={`preset-btn${sessionsLocation() === loc ? " active" : ""}`}
+                aria-pressed={sessionsLocation() === loc}
+                onclick={() => setSessionsLocation(loc)}
+              >
+                {label}
+              </button>
+            )}
+          </For>
+        </div>
+      </div>
     </section>
   );
 }

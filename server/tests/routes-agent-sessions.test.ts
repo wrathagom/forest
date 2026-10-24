@@ -241,6 +241,31 @@ describe("agent-sessions routes", () => {
     expect(ids).toContain("closed-1");
   });
 
+  test("GET /api/agent-sessions/live honors ?limit= (default 10, clamped to 1..50)", async () => {
+    const db = openDb(":memory:");
+    const live = new LiveAgentSessions();
+    for (let i = 1; i <= 15; i++) {
+      live.applyHookEvent({
+        agentSessionId: `s-${i}`, event: "stop", cwd: "/proj", parentSessionId: null,
+        projectId: "pid", projectName: "proj", worktreeLabel: null, branch: null,
+        profile: null, lastUserMsg: null, ptySessionId: null, at: 1000 + i,
+      });
+    }
+    const routes = agentSessionsRoutes({
+      vault: new Vault(db), listProjects: () => [], claudeConfigDirs: () => [], liveSessions: live,
+    });
+    const liveRoute = routes.find((r) => r.method === "GET" && r.pattern.test("/api/agent-sessions/live"))!;
+    const count = async (qs: string) => {
+      const res = await liveRoute.handler(ctx(db, new Request(`http://x/api/agent-sessions/live${qs}`), {}));
+      return ((await res.json()) as { sessions: unknown[] }).sessions.length;
+    };
+    expect(await count("")).toBe(10);
+    expect(await count("?limit=12")).toBe(12);
+    expect(await count("?limit=999")).toBe(15); // clamped to 50, only 15 exist
+    expect(await count("?limit=0")).toBe(1);
+    expect(await count("?limit=abc")).toBe(10);
+  });
+
   test("ingest passes hook payloads to the waiting tracker and live state", async () => {
     const db = openDb(":memory:");
     const live = new LiveAgentSessions();
