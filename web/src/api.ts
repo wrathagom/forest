@@ -697,10 +697,13 @@ export type LiveSessionRow = {
   startedAt: number;
   lastEventAt: number;
   lastUserMsg: string | null;
+  /** how Forest launched it (mobile / MCP); null for Forest terminals and external sessions */
+  launchedVia: "mobile" | "mcp" | null;
 };
 
-export async function fetchLiveSessions(): Promise<{ sessions: LiveSessionRow[] }> {
-  return unwrap(await fetch("/api/agent-sessions/live"), "live sessions");
+export async function fetchLiveSessions(limit?: number): Promise<{ sessions: LiveSessionRow[] }> {
+  const qs = limit ? `?limit=${limit}` : "";
+  return unwrap(await fetch(`/api/agent-sessions/live${qs}`), "live sessions");
 }
 
 export type MobilePermissionMode = "plan" | "acceptEdits" | "bypassPermissions";

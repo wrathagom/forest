@@ -29,6 +29,7 @@ const liveRow = (over: Partial<LiveSessionRow> = {}) => ({
   startedAt: Date.now() - 60_000,
   lastEventAt: Date.now() - 5_000,
   lastUserMsg: "build the thing",
+  launchedVia: null,
   ...over,
 });
 // A Forest session whose terminal has exited (closed).
