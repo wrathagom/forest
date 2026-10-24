@@ -59,8 +59,8 @@ export default function AppearanceSection() {
           </div>
         )}
       </For>
-      <div class="theme-family">
-        <div class="theme-family-name">session list</div>
+      <div class="session-location">
+        <div class="session-location-name">session list</div>
         <div class="preset-group" role="group" aria-label="session list location">
           <For each={[["bottom", "bottom bar"], ["left", "left pane"]] as const}>
             {([loc, label]) => (
