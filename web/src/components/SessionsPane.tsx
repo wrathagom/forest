@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { For, Index, Show } from "solid-js";
 import type { LiveSessionRow } from "../api";
 import RelativeTime from "./RelativeTime";
 import { agentIcon } from "../lib/agents";
@@ -32,6 +32,7 @@ export default function SessionsPane() {
             type="button"
             class={`sessions-rail-toggle${anyWaiting() ? " has-waiting" : ""}`}
             title="show sessions"
+            aria-expanded="false"
             onclick={() => setSessionsPaneOpen(true)}
           >
             <span class="sessions-rail-label">sessions ›</span>
@@ -43,7 +44,7 @@ export default function SessionsPane() {
       <aside class="sessions-pane">
         <div class="sessions-pane-head">
           <span class="sessions-pane-title">sessions</span>
-          <button type="button" class="info-toggle" title="hide sessions" onclick={() => setSessionsPaneOpen(false)}>
+          <button type="button" class="info-toggle" title="hide sessions" aria-expanded="true" onclick={() => setSessionsPaneOpen(false)}>
             ‹ hide
           </button>
         </div>
@@ -70,26 +71,29 @@ export default function SessionsPane() {
         </div>
         <div class="sessions-pane-list">
           <Show when={rows().length > 0} fallback={<div class="sessions-pane-empty">no live sessions</div>}>
-            <For each={groups()}>
+            {/* Index, not For: groups are rebuilt each poll, so keying them by
+                identity would remount every row; by position the inner For
+                still sees the same (reconciled) row objects. */}
+            <Index each={groups()}>
               {(g) => (
                 <div class="sessions-group">
-                  <Show when={g.label}>
+                  <Show when={g().label}>
                     <div class="sessions-group-head">
-                      {g.label}
-                      <span class="sessions-group-count">{g.rows.length}</span>
+                      {g().label}
+                      <span class="sessions-group-count">{g().rows.length}</span>
                     </div>
                   </Show>
-                  <For each={g.rows}>
+                  <For each={g().rows}>
                     {(s) => (
-                      <div class="sessions-row-wrap">
+                      <div class="sessions-item-wrap">
                         <button
                           type="button"
-                          class={`sessions-row sessions-row-${statusOf(s)}${canOpen(s) ? "" : " sessions-row-inert"}`}
+                          class={`sessions-item sessions-item-${statusOf(s)}${canOpen(s) ? "" : " sessions-item-inert"}`}
                           title={chipTitle(s)}
                           aria-disabled={!canOpen(s)}
                           onClick={() => open(s)}
                         >
-                          <span class="sessions-row-top">
+                          <span class="sessions-item-top">
                             <span class={`session-chip-dot session-chip-dot-${isClosed(s) ? "closed" : s.state}`} />
                             <span class="session-chip-agent" aria-hidden="true">{agentIcon(s.agent)}</span>
                             <Show when={s.profile && s.profile !== "default"}>
@@ -103,17 +107,21 @@ export default function SessionsPane() {
                             <Show when={sessionsGroupBy() !== "project"}>
                               <span class="session-chip-project">{s.projectName ?? "unassigned"}</span>
                             </Show>
-                            <span class="sessions-row-where">{where(s)}</span>
+                            <span class="sessions-item-where">{where(s)}</span>
                             <span class="session-chip-time"><RelativeTime ms={s.lastEventAt} /></span>
                           </span>
-                          <Show when={s.lastUserMsg}>
-                            <span class="sessions-row-msg">{s.lastUserMsg}</span>
+                          {/* no prompt yet — the short id at least tells otherwise-identical rows apart */}
+                          <Show
+                            when={s.lastUserMsg}
+                            fallback={<span class="sessions-item-msg sessions-item-msg-id">{s.agentSessionId.slice(0, 8)}</span>}
+                          >
+                            <span class="sessions-item-msg">{s.lastUserMsg}</span>
                           </Show>
                         </button>
                         <Show when={isClosed(s)}>
                           <button
                             type="button"
-                            class="sessions-row-remove"
+                            class="sessions-item-remove"
                             title="Remove session"
                             aria-label="Remove session"
                             onClick={() => remove(s)}
@@ -126,7 +134,7 @@ export default function SessionsPane() {
                   </For>
                 </div>
               )}
-            </For>
+            </Index>
           </Show>
         </div>
       </aside>

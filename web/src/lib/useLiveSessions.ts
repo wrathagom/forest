@@ -2,11 +2,16 @@ import { createResource, createSignal, onCleanup } from "solid-js";
 import { useNavigate } from "@solidjs/router";
 import { fetchLiveSessions, markSessionDone, type LiveSessionRow } from "../api";
 import { canOpen, isClosed, isLiveForestSession } from "./session-list";
+import { reconciledStorageBy } from "./reconciledStorage";
 
 /** Polls the live sessions list every 3s and owns remove/open for any view of it. */
 export function useLiveSessions(limit?: number) {
   const navigate = useNavigate();
-  const [sessions, { refetch }] = createResource(async () => (await fetchLiveSessions(limit)).sessions);
+  // Reconciled so each 3s poll updates rows in place instead of handing every
+  // <For> brand-new objects — a rebuild mid-click swallows the click.
+  const [sessions, { refetch }] = createResource(async () => (await fetchLiveSessions(limit)).sessions, {
+    storage: reconciledStorageBy<LiveSessionRow[]>("agentSessionId"),
+  });
 
   const interval = setInterval(() => {
     if (!document.hidden) void refetch();

@@ -74,7 +74,7 @@ export function groupSessions(rows: LiveSessionRow[], by: SessionGroupBy): Sessi
   const groups = new Map<string, SessionGroup>();
   for (const s of rows) {
     const [key, label] =
-      by === "project" ? [s.projectId ?? "", s.projectName ?? "unassigned"]
+      by === "project" ? [s.projectId ?? "", s.projectId ? s.projectName ?? s.projectId : "unassigned"]
       : by === "status" ? [statusOf(s), STATUS_LABEL[statusOf(s)]]
       : [originOf(s), ORIGIN_LABEL[originOf(s)]];
     const g = groups.get(key) ?? { key, label, rows: [] };

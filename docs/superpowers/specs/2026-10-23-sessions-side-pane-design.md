@@ -64,7 +64,7 @@ from the pane itself.
   location is left, then `main`) → `SessionBar` when location is bottom.
 - Collapsed: a narrow rail with a vertical `sessions ›` button and a count
   badge, accented when any session is waiting.
-- Expanded (fixed width ~260px, scrolls vertically): header with `‹ hide`,
+- Expanded (fixed width ~280px, scrolls vertically): header with `‹ hide`,
   group select, sort select; group headers show label + count; rows show
   status dot, agent icon, profile badge (non-default), origin badge
   (`mcp` / `mobile` / `ext`; none for Forest terminals), project name (hidden

@@ -44,7 +44,8 @@ export default function App(props: RouteSectionProps) {
               {props.children}
             </main>
           </div>
-          <Show when={sessionsLocation() === "bottom"}>
+          {/* anything but "left" (incl. a stale stored value) gets the bar */}
+          <Show when={sessionsLocation() !== "left"}>
             <SessionBar />
           </Show>
         </div>

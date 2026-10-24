@@ -1,4 +1,4 @@
-import { test, expect, vi, beforeEach } from "vitest";
+import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, waitFor } from "@solidjs/testing-library";
 import type { LiveSessionRow } from "../src/api";
 
@@ -30,6 +30,8 @@ beforeEach(() => {
   setSessionsSortBy("status");
 });
 
+afterEach(() => vi.useRealTimers());
+
 test("asks the server for up to 50 sessions", async () => {
   fetchLiveSessions.mockResolvedValue({ sessions: [] });
   render(() => <SessionsPane />);
@@ -45,7 +47,7 @@ test("groups by project with counts and shows the prompt snippet", async () => {
     ],
   });
   const { container } = render(() => <SessionsPane />);
-  await waitFor(() => expect(container.querySelectorAll(".sessions-row")).toHaveLength(3));
+  await waitFor(() => expect(container.querySelectorAll(".sessions-item")).toHaveLength(3));
   const heads = [...container.querySelectorAll(".sessions-group-head")].map((h) => h.textContent);
   expect(heads).toEqual(["alpha2", "beta1"]);
   expect(container.textContent).toContain("build it");
@@ -57,7 +59,7 @@ test("origin grouping and badges", async () => {
     sessions: [row(), row({ agentSessionId: "m", launchedVia: "mcp" })],
   });
   const { container } = render(() => <SessionsPane />);
-  await waitFor(() => expect(container.querySelectorAll(".sessions-row")).toHaveLength(2));
+  await waitFor(() => expect(container.querySelectorAll(".sessions-item")).toHaveLength(2));
   const heads = [...container.querySelectorAll(".sessions-group-head")].map((h) => h.textContent);
   expect(heads).toEqual(["forest terminal1", "mcp1"]);
   expect(container.querySelectorAll(".session-origin-badge")).toHaveLength(1);
@@ -66,7 +68,7 @@ test("origin grouping and badges", async () => {
 test("hide collapses to a rail with a count; the rail re-opens it", async () => {
   fetchLiveSessions.mockResolvedValue({ sessions: [row(), row({ agentSessionId: "s2" })] });
   const { container, getByText } = render(() => <SessionsPane />);
-  await waitFor(() => expect(container.querySelectorAll(".sessions-row")).toHaveLength(2));
+  await waitFor(() => expect(container.querySelectorAll(".sessions-item")).toHaveLength(2));
   fireEvent.click(getByText("‹ hide"));
   expect(container.querySelector(".sessions-pane")).toBeNull();
   expect(container.querySelector(".sessions-count")?.textContent).toBe("2");
@@ -77,8 +79,8 @@ test("hide collapses to a rail with a count; the rail re-opens it", async () => 
 test("clicking a row navigates like the bar", async () => {
   fetchLiveSessions.mockResolvedValue({ sessions: [row({ ptySessionId: "pty-9" })] });
   const { container } = render(() => <SessionsPane />);
-  await waitFor(() => expect(container.querySelector(".sessions-row")).toBeTruthy());
-  fireEvent.click(container.querySelector(".sessions-row")!);
+  await waitFor(() => expect(container.querySelector(".sessions-item")).toBeTruthy());
+  fireEvent.click(container.querySelector(".sessions-item")!);
   expect(navigate).toHaveBeenCalledWith("/projects/p1?term=pty-9");
 });
 
@@ -93,8 +95,23 @@ test("clicking x on a closed row dismisses it and removes the row", async () => 
     sessions: [row({ agentSessionId: "closed-1", endedAt: Date.now() - 1_000, state: "stale" })],
   });
   const { container } = render(() => <SessionsPane />);
-  await waitFor(() => expect(container.querySelector(".sessions-row-remove")).toBeTruthy());
-  fireEvent.click(container.querySelector(".sessions-row-remove")!);
-  await waitFor(() => expect(container.querySelector(".sessions-row")).toBeNull());
+  await waitFor(() => expect(container.querySelector(".sessions-item-remove")).toBeTruthy());
+  fireEvent.click(container.querySelector(".sessions-item-remove")!);
+  await waitFor(() => expect(container.querySelector(".sessions-item")).toBeNull());
   expect(markSessionDone).toHaveBeenCalledWith("closed-1");
+});
+
+// A poll hands back brand-new row objects; rebuilding the row DOM under a click
+// swallows it (mousedown and mouseup land on different elements).
+test("a poll updates rows in place instead of rebuilding them", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval"] });
+  fetchLiveSessions.mockImplementation(async () => ({ sessions: [row(), row({ agentSessionId: "s2", projectName: "beta", projectId: "p2" })] }));
+  const { container } = render(() => <SessionsPane />);
+  await waitFor(() => expect(container.querySelectorAll(".sessions-item")).toHaveLength(2));
+  const before = container.querySelector(".sessions-item")!;
+  vi.advanceTimersByTime(3000);
+  await waitFor(() => expect(fetchLiveSessions).toHaveBeenCalledTimes(2));
+  await new Promise((r) => setTimeout(r, 0));
+  expect(before.isConnected).toBe(true);
+  expect(container.querySelector(".sessions-item")).toBe(before);
 });

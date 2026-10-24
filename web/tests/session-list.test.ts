@@ -80,3 +80,8 @@ test("groupSessions none: one unlabeled group", () => {
   expect(gs).toHaveLength(1);
   expect(gs[0]!.label).toBe("");
 });
+
+test("groupSessions by project: a row with no projectId lands in 'unassigned' even if it carries a name", () => {
+  const gs = groupSessions([row({ agentSessionId: "x", projectId: null, projectName: "stray" })], "project");
+  expect(gs.map((g) => g.label)).toEqual(["unassigned"]);
+});

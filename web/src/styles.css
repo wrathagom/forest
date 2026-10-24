@@ -1170,7 +1170,7 @@ a.chip:hover { text-decoration: underline; }
 .session-chip-stale .session-chip-project { color: var(--fg-dim); font-weight: 400; }
 .session-profile-badge { font-size: 0.7em; padding: 0 0.3em; border-radius: 3px; background: color-mix(in srgb, var(--fg-faint) 20%, transparent); text-transform: uppercase; letter-spacing: 0.03em; }
 /* sessions side pane (docked left alternative to the session bar) */
-.sessions-pane { flex: 0 0 260px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--bg); }
+.sessions-pane { flex: 0 0 280px; width: 280px; min-width: 0; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--bg); }
 .sessions-pane-head { display: flex; align-items: center; justify-content: space-between; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
 .sessions-pane-title { font-size: 0.75rem; color: var(--fg-dim); text-transform: lowercase; letter-spacing: 0.05em; }
 .sessions-pane-controls { display: flex; gap: 0.3rem; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
@@ -1180,18 +1180,19 @@ a.chip:hover { text-decoration: underline; }
 .sessions-group + .sessions-group { margin-top: 0.4rem; }
 .sessions-group-head { display: flex; justify-content: space-between; padding: 0.2rem 0.6rem; color: var(--fg-dim); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.07em; }
 .sessions-group-count { opacity: 0.7; }
-.sessions-row-wrap { position: relative; }
-.sessions-row { display: flex; flex-direction: column; gap: 0.1rem; width: 100%; padding: 0.3rem 1.4rem 0.3rem 0.6rem; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; }
-.sessions-row:hover { background: var(--bg-2); color: var(--fg); }
-.sessions-row-inert { cursor: default; opacity: 0.6; }
-.sessions-row-inert:hover { background: none; color: var(--fg-dim); }
-.sessions-row-top { display: flex; align-items: center; gap: 0.35rem; min-width: 0; white-space: nowrap; }
-.sessions-row-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
-.sessions-row-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: calc(7px + 0.35rem); opacity: 0.8; }
-.sessions-row-stale .session-chip-project, .sessions-row-closed .session-chip-project { color: var(--fg-dim); font-weight: 400; }
-.sessions-row-remove { position: absolute; right: 0.4rem; top: 0.3rem; display: none; padding: 0; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 0.85rem; line-height: 1; cursor: pointer; }
-.sessions-row-wrap:hover .sessions-row-remove, .sessions-row-wrap:focus-within .sessions-row-remove { display: block; }
-.sessions-row-remove:hover { color: var(--error); }
+.sessions-item-wrap { position: relative; }
+.sessions-item { display: flex; flex-direction: column; align-items: stretch; gap: 0.1rem; width: 100%; padding: 0.3rem 1.4rem 0.3rem 0.6rem; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 0.75rem; text-align: left; cursor: pointer; }
+.sessions-item:hover { background: var(--bg-2); color: var(--fg); }
+.sessions-item-inert { cursor: default; opacity: 0.6; }
+.sessions-item-inert:hover { background: none; color: var(--fg-dim); }
+.sessions-item-top { display: flex; align-items: center; gap: 0.35rem; min-width: 0; white-space: nowrap; }
+.sessions-item-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
+.sessions-item-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: calc(7px + 0.35rem); opacity: 0.8; }
+.sessions-item-msg-id { font-style: italic; opacity: 0.5; }
+.sessions-item-stale .session-chip-project, .sessions-item-closed .session-chip-project { color: var(--fg-dim); font-weight: 400; }
+.sessions-item-remove { position: absolute; right: 0.4rem; top: 0.3rem; display: none; padding: 0; border: 0; background: none; color: var(--fg-dim); font: inherit; font-size: 0.85rem; line-height: 1; cursor: pointer; }
+.sessions-item-wrap:hover .sessions-item-remove, .sessions-item-wrap:focus-within .sessions-item-remove { display: block; }
+.sessions-item-remove:hover { color: var(--error); }
 .session-origin-badge { font-size: 0.7em; padding: 0 0.3em; border-radius: 3px; border: 1px solid var(--border); color: var(--fg-dim); text-transform: uppercase; letter-spacing: 0.03em; }
 .session-origin-mcp { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent); }
 .sessions-rail { flex: 0 0 auto; display: flex; border-right: 1px solid var(--border); background: var(--bg); }
