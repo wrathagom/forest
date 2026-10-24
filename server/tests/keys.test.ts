@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { sanitizeReplyText, menuKeySequence, KEY_ENTER, KEY_RIGHT } from "../src/sessions/keys";
+import { sanitizeReplyText, menuKeySequence, typingChunks, KEY_ENTER, KEY_RIGHT } from "../src/sessions/keys";
 import { parseQuestions } from "../src/sessions/waiting";
 import { preToolUseSingle, preToolUseMulti, preToolUseTwoQuestions } from "./fixtures/hook-payloads";
 
@@ -47,5 +47,18 @@ describe("menuKeySequence (keys verified against Claude Code v2.1.302)", () => {
     for (const t of ["!ls", "/compact", "#note", "  /model"]) {
       expect(() => menuKeySequence(single, { "Pick a color": t })).toThrow(/can't start with/);
     }
+  });
+});
+
+describe("typingChunks", () => {
+  test("cuts text into pieces of at most the given size, in order", () => {
+    expect(typingChunks("yes please", 4)).toEqual(["yes ", "plea", "se"]);
+    expect(typingChunks("hi", 4)).toEqual(["hi"]);
+  });
+
+  test("splits on code points, so an emoji is never cut in half", () => {
+    const chunks = typingChunks("ab😀cd", 3);
+    expect(chunks).toEqual(["ab😀", "cd"]);
+    expect(chunks.join("")).toBe("ab😀cd");
   });
 });

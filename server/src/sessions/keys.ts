@@ -19,6 +19,24 @@ export function sanitizeReplyText(text: string): string {
 }
 
 /**
+ * Claude Code treats a large burst of input as a paste: the first ~1KB of a long
+ * reply became a "[Pasted text]" block and only the rest read as the person's own
+ * words, so the session thought the message arrived cut off. Typing in pieces this
+ * size, a short pause apart, keeps all of it ordinary typing (verified against
+ * Claude Code v2.1.310).
+ */
+export const TYPE_CHUNK_CHARS = 256;
+export const TYPE_CHUNK_DELAY_MS = 20;
+
+/** Split text into pieces of at most `size` code points, so an emoji is never cut in half. */
+export function typingChunks(text: string, size: number): string[] {
+  const points = Array.from(text);
+  const out: string[] = [];
+  for (let i = 0; i < points.length; i += size) out.push(points.slice(i, i + size).join(""));
+  return out;
+}
+
+/**
  * Claude Code's input box runs a line starting with `!` as a shell command, `/`
  * as a slash command and `#` as a memory note, whatever the permission mode.
  */

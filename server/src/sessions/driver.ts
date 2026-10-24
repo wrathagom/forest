@@ -6,7 +6,8 @@ import { asLaunchedVia, awaitsInput } from "./live";
 import type { WaitingTracker } from "./waiting";
 import { classifyCwd } from "./scanner";
 import {
-  sanitizeReplyText, menuKeySequence, startsWithCommand, COMMAND_PREFIX_ERROR, KEY_ENTER, type MenuAnswers,
+  sanitizeReplyText, menuKeySequence, startsWithCommand, typingChunks, COMMAND_PREFIX_ERROR, KEY_ENTER,
+  TYPE_CHUNK_CHARS, TYPE_CHUNK_DELAY_MS, type MenuAnswers,
 } from "./keys";
 
 export type PermissionMode = "plan" | "acceptEdits" | "bypassPermissions";
@@ -130,7 +131,7 @@ export class AgentDriver {
       const waitId = w?.waitId ?? null;
       await this.withLock(input.sessionId, async () => {
         if (waitId) this.assertUnanswered(input.sessionId, waitId);
-        pty.pty.write(text);
+        await this.type(pty.pty, text);
         await this.sleep(this.keyDelayMs);
         pty.pty.write(KEY_ENTER);
         if (waitId) this.markAnswered(waitId);
@@ -157,12 +158,21 @@ export class AgentDriver {
     await this.withLock(input.sessionId, async () => {
       this.assertUnanswered(input.sessionId, waitId);
       for (const k of keys) {
-        live.pty.pty.write(k);
+        await this.type(live.pty.pty, k);
         await this.sleep(this.keyDelayMs);
       }
       this.markAnswered(waitId);
     });
     return { delivered: true };
+  }
+
+  /** Type text in small pieces so Claude Code never mistakes a long reply for a paste (see TYPE_CHUNK_CHARS). */
+  private async type(pty: { write(data: string): void }, text: string): Promise<void> {
+    const chunks = typingChunks(text, TYPE_CHUNK_CHARS);
+    for (let i = 0; i < chunks.length; i++) {
+      if (i > 0) await this.sleep(TYPE_CHUNK_DELAY_MS);
+      pty.write(chunks[i]!);
+    }
   }
 
   /** The session's live Forest PTY, if it has one that is still running. */
