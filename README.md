@@ -235,9 +235,16 @@ dropdown):
 - **running** — something is up (no health command to judge it).
 - **healthy** — up and the `health` command exits 0.
 - **errors** — up but the `health` command exits nonzero.
+- **starting** — a Start is running, or finished recently and `health` hasn't
+  passed yet (see `start_period` below).
 
 "Up" is decided by Forest's existing container/process detection, and the health
 command only runs on a project that's already up.
+
+Apps take a moment to boot, so for **15 seconds after a successful Start** a
+failing health check shows **starting** instead of **errors** (a passing one
+shows **healthy** straight away). Tune it per project, or per section, with
+`start_period` in seconds — `start_period: 90` for a slow boot, `0` to turn it off.
 
 ### Theming
 

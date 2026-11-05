@@ -21,6 +21,16 @@ describe("readConfig", () => {
     });
   });
 
+  test("parses start_period (top level and per section)", () => {
+    const dir = tmpProject("start: make up\nstart_period: 60\nsections:\n  web:\n    start: npm run dev\n    start_period: 0\n");
+    expect(readConfig(dir)).toEqual({ start: "make up", startPeriod: 60, sections: { web: { start: "npm run dev", startPeriod: 0 } } });
+  });
+
+  test("ignores a negative or non-numeric start_period", () => {
+    expect(readConfig(tmpProject("start: make up\nstart_period: -5\n"))).toEqual({ start: "make up" });
+    expect(readConfig(tmpProject("start: make up\nstart_period: soon\n"))).toEqual({ start: "make up" });
+  });
+
   test("returns null when the file is absent", () => {
     expect(readConfig(tmpProject())).toBeNull();
   });
