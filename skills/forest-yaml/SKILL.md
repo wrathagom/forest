@@ -10,7 +10,7 @@ can launch, stop, and health-check it from the project page.
 
 ## File Format
 
-`forest.yaml` has four keys. `start`, `stop`, and `health` are each a **single
+`forest.yaml` has four main keys (plus an optional `start_period`). `start`, `stop`, and `health` are each a **single
 shell command** run from the project directory; `url` is a plain link, not a
 command:
 
@@ -29,6 +29,12 @@ url:    http://localhost:3000         # optional; quick-link shown while the app
 - `health` — optional. Exit `0` = healthy, nonzero = errors. Forest only runs it
   on a project it already considers "up", so it judges health, it doesn't start
   anything.
+- `start_period` — optional, a number of seconds (default `15`). For that long
+  after a successful Start, a failing `health` shows **starting** rather than
+  errors, so a booting app isn't flagged as broken. A passing check shows healthy
+  immediately. Set it only if the app routinely takes longer than ~15s to answer
+  its health check (big Docker stacks, JVM apps); `0` turns it off. Unlike the
+  other keys it's a bare number, not a command. Sections accept it too.
 - `url` — optional. The primary link to open the running app, e.g.
   `http://localhost:3000`. Forest shows a quick-link to it (in the project panel
   and on the dashboard card) only while the app is up. It runs nothing — it's
@@ -69,7 +75,7 @@ Rules of thumb:
 ## Named sections (independent start/stop/link)
 
 A project can have several things worth starting, stopping, or linking to
-independently. Add a `sections:` map — each entry takes the **same** four keys as
+independently. Add a `sections:` map — each entry takes the **same** keys as
 the top level (`start`, `stop`, `health`, `url`) and runs on its own:
 
 ```yaml
@@ -86,7 +92,8 @@ sections:
 ```
 
 - Each section gets its own Start / Stop / Open buttons in the project panel.
-- A section shows a live **status chip** (`healthy`/`stopped`) only if it has a
+- A section shows a live **status chip** (`healthy`/`stopped`, or `starting`
+  during its `start_period`) only if it has a
   `health` command — that's the only way Forest can tell a section is up, since a
   running process can't be attributed to a specific section. A section without
   `health` is a launcher: it still runs and shows its last output, just no chip.

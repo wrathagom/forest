@@ -130,6 +130,7 @@ async function scanProjectWithLifecycle(path: string) {
     enabled: project?.lifecycleEnabled ?? false,
     config,
     parseError,
+    startedAt: project ? lifecycleRegistry.startedAt(project.id) : null,
     runHealth: async () => {
       const r = await runCommand(config!.health!, path, { timeoutMs: PER_PROJECT_TIMEOUT_MS });
       return { exitCode: r.exitCode };

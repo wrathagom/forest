@@ -10,7 +10,7 @@ export type LastRun = {
 
 type TransientStatus = "starting" | "stopping";
 
-type Entry = { transient?: TransientStatus; lastRun?: LastRun };
+type Entry = { transient?: TransientStatus; lastRun?: LastRun; startedAt?: number };
 
 /**
  * In-memory only: transient start/stop state and the last run's captured output,
@@ -44,6 +44,22 @@ export class LifecycleRegistry {
   }
   inFlight(id: string, section?: string): boolean {
     return this.transient(id, section) !== null;
+  }
+
+  /**
+   * When a Start last succeeded (ms epoch), anchoring the start-period grace
+   * window. Cleared by a Stop or a failed Start.
+   */
+  setStartedAt(id: string, at: number | null, section?: string): void {
+    if (at === null) {
+      const e = this.map.get(this.key(id, section));
+      if (e) delete e.startedAt;
+    } else {
+      this.entry(id, section).startedAt = at;
+    }
+  }
+  startedAt(id: string, section?: string): number | null {
+    return this.map.get(this.key(id, section))?.startedAt ?? null;
   }
 
   setLastRun(id: string, run: LastRun, section?: string): void {

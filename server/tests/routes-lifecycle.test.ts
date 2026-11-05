@@ -280,4 +280,67 @@ describe("lifecycle routes", () => {
     const game = body.sections.find((s: { name: string }) => s.name === "game");
     expect(game.status).toBe("stopped");
   });
+
+  test("a successful start opens the start period; stop clears it", async () => {
+    const db = openDb(":memory:");
+    const id = upsertProject(db, { path: "/tmp/p", name: "p" });
+    const d = deps();
+    const routes = lifecycleRoutes(d);
+    await enable(routes, db, id);
+    const start = route(routes, "POST", /lifecycle\/start$/);
+    const stop = route(routes, "POST", /lifecycle\/stop$/);
+    await start.handler(ctx(db, new Request("http://x/s", { method: "POST" }), { id }) as never);
+    expect(d.registry.startedAt(id)).not.toBeNull();
+    await stop.handler(ctx(db, new Request("http://x/s", { method: "POST" }), { id }) as never);
+    expect(d.registry.startedAt(id)).toBeNull();
+  });
+
+  test("a failed start does not open the start period", async () => {
+    const db = openDb(":memory:");
+    const id = upsertProject(db, { path: "/tmp/p", name: "p" });
+    const d = deps({ runCommand: async () => ({ exitCode: 2, output: "boom", timedOut: false }) });
+    const routes = lifecycleRoutes(d);
+    await enable(routes, db, id);
+    const start = route(routes, "POST", /lifecycle\/start$/);
+    await start.handler(ctx(db, new Request("http://x/s", { method: "POST" }), { id }) as never);
+    expect(d.registry.startedAt(id)).toBeNull();
+  });
+
+  test("section: failing health right after its start shows starting, later stopped", async () => {
+    const db = openDb(":memory:");
+    const id = upsertProject(db, { path: "/tmp/p", name: "p" });
+    let healthExit = 0;
+    const d = deps({
+      readConfig: sectionedConfig,
+      runCommand: async (cmd: string) => ({ exitCode: cmd.startsWith("pgrep") ? healthExit : 0, output: "", timedOut: false }),
+    });
+    const routes = lifecycleRoutes(d);
+    await enable(routes, db, id);
+    const startGame = route(routes, "POST", /sections\/([^/]+)\/start$/);
+    await startGame.handler(ctx(db, new Request("http://x/s", { method: "POST" }), { id, section: "game" }) as never);
+    healthExit = 1; // game still booting
+    const get = route(routes, "GET", /lifecycle$/);
+    const statusOf = async () => {
+      const res = await get.handler(ctx(db, new Request("http://x/g"), { id }) as never);
+      return (await res.json()).sections.find((s: { name: string }) => s.name === "game").status;
+    };
+    expect(await statusOf()).toBe("starting");
+    d.registry.setStartedAt(id, Date.now() - 60_000, "game"); // window long past
+    expect(await statusOf()).toBe("stopped");
+  });
+
+  test("top-level start re-scans until the status leaves starting", async () => {
+    const db = openDb(":memory:");
+    const id = upsertProject(db, { path: "/tmp/p", name: "p" });
+    const d = deps({ startPeriodRescanMs: 5 });
+    const routes = lifecycleRoutes(d);
+    await enable(routes, db, id);
+    const statuses = ["starting", "starting", "healthy"];
+    let calls = 0;
+    const loop = { refresh: async () => ({ lifecycle: { status: statuses[Math.min(calls++, statuses.length - 1)] } }) };
+    const start = route(routes, "POST", /lifecycle\/start$/);
+    await start.handler({ ...ctx(db, new Request("http://x/s", { method: "POST" }), { id }), loop } as never);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(calls).toBe(3); // the post-start refresh + two follow-ups, then it stops
+  });
 });

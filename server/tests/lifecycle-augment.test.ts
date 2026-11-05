@@ -39,6 +39,28 @@ describe("augmentWithLifecycle", () => {
     expect(s.lifecycle.status).toBe("errors");
   });
 
+  test("failing health shortly after a Start -> starting", async () => {
+    const s = await augmentWithLifecycle(upSnap(), {
+      enabled: true,
+      config: { health: "false" },
+      runHealth: async () => ({ exitCode: 1 }),
+      startedAt: 1_000,
+      now: 5_000,
+    });
+    expect(s.lifecycle.status).toBe("starting");
+  });
+
+  test("failing health after the start period -> errors", async () => {
+    const s = await augmentWithLifecycle(upSnap(), {
+      enabled: true,
+      config: { health: "false", startPeriod: 2 },
+      runHealth: async () => ({ exitCode: 1 }),
+      startedAt: 1_000,
+      now: 5_000,
+    });
+    expect(s.lifecycle.status).toBe("errors");
+  });
+
   test("enabled + nothing up -> stopped, health not run", async () => {
     let ran = false;
     const s = await augmentWithLifecycle(emptySnapshot(), {

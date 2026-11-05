@@ -3,7 +3,7 @@ import { json, notFound, badRequest } from "../server";
 import type { Route } from "../server";
 import { getProjectById, updateProject } from "../store/projects";
 import { getSnapshotByProjectId } from "../store/snapshots";
-import { computeLifecycle, computeSectionStatus } from "../lifecycle/status";
+import { computeLifecycle, computeSectionStatus, inStartPeriod } from "../lifecycle/status";
 import type { LifecycleStatus } from "../lifecycle/status";
 import type { ForestConfig, LifecycleSection, ConfigResult } from "../lifecycle/config";
 import type { LifecycleRegistry, LastRun } from "../lifecycle/registry";
@@ -19,10 +19,34 @@ export type LifecycleRoutesDeps = {
    */
   readConfigResult?: (path: string) => ConfigResult;
   runCommand: (cmd: string, cwd: string, opts: { timeoutMs: number }) => Promise<RunResult>;
+  /** Re-scan cadence while a top-level start period is open (default 3s). */
+  startPeriodRescanMs?: number;
 };
 
 const START_STOP_TIMEOUT_MS = 120_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+const START_PERIOD_RESCAN_MS = 3_000;
+
+/**
+ * After a successful top-level Start, the stored snapshot says `starting` until
+ * health passes or the start period ends — but the scan loop may not come round
+ * again for a while. Re-scan on a short cadence until the status settles so the
+ * card and panel flip to healthy (or errors) promptly.
+ */
+function rescanThroughStartPeriod(
+  deps: LifecycleRoutesDeps,
+  loop: { refresh: (id: string) => Promise<{ lifecycle?: { status: LifecycleStatus } } | null> },
+  projectId: string,
+  startedAt: number,
+): void {
+  const tick = async () => {
+    // A newer Start/Stop owns the window now.
+    if (deps.registry.startedAt(projectId) !== startedAt || deps.registry.inFlight(projectId)) return;
+    const snap = await loop.refresh(projectId).catch(() => null);
+    if (snap?.lifecycle?.status === "starting") setTimeout(tick, deps.startPeriodRescanMs ?? START_PERIOD_RESCAN_MS);
+  };
+  setTimeout(tick, deps.startPeriodRescanMs ?? START_PERIOD_RESCAN_MS);
+}
 
 type SectionView = {
   name: string;
@@ -56,7 +80,11 @@ async function sectionView(
     } catch {
       health = { exitCode: 1 };
     }
-    status = computeSectionStatus({ hasHealth: true, health });
+    status = computeSectionStatus({
+      hasHealth: true,
+      health,
+      inStartPeriod: inStartPeriod(deps.registry.startedAt(projectId, name), section.startPeriod),
+    });
   } else {
     status = computeSectionStatus({ hasHealth: false, health: null });
   }
@@ -152,12 +180,19 @@ export function lifecycleRoutes(deps: LifecycleRoutesDeps): Route[] {
         try {
           const result = await deps.runCommand(cmd, project.path, { timeoutMs: START_STOP_TIMEOUT_MS });
           const failed = result.exitCode !== 0 || result.timedOut;
-          deps.registry.setLastRun(project.id, { kind, exitCode: result.exitCode, output: result.output, at: Date.now(), failed });
+          const at = Date.now();
+          deps.registry.setLastRun(project.id, { kind, exitCode: result.exitCode, output: result.output, at, failed });
+          // Open the start-period grace window only on a successful Start.
+          deps.registry.setStartedAt(project.id, kind === "start" && !failed ? at : null);
           return json({ exitCode: result.exitCode, output: result.output, timedOut: result.timedOut, failed });
         } finally {
           deps.registry.clearTransient(project.id);
           // Reconcile the card status quickly (start/stop changed what's running).
-          await ctx.loop.refresh(project.id).catch(() => null);
+          const snap = await ctx.loop.refresh(project.id).catch(() => null);
+          const startedAt = deps.registry.startedAt(project.id);
+          if (startedAt !== null && snap?.lifecycle?.status === "starting") {
+            rescanThroughStartPeriod(deps, ctx.loop, project.id, startedAt);
+          }
         }
       },
     })),
@@ -181,7 +216,9 @@ export function lifecycleRoutes(deps: LifecycleRoutesDeps): Route[] {
         try {
           const result = await deps.runCommand(cmd, project.path, { timeoutMs: START_STOP_TIMEOUT_MS });
           const failed = result.exitCode !== 0 || result.timedOut;
-          deps.registry.setLastRun(project.id, { kind, exitCode: result.exitCode, output: result.output, at: Date.now(), failed }, name);
+          const at = Date.now();
+          deps.registry.setLastRun(project.id, { kind, exitCode: result.exitCode, output: result.output, at, failed }, name);
+          deps.registry.setStartedAt(project.id, kind === "start" && !failed ? at : null, name);
           return json({ exitCode: result.exitCode, output: result.output, timedOut: result.timedOut, failed });
         } finally {
           deps.registry.clearTransient(project.id, name);

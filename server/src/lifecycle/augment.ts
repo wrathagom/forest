@@ -1,7 +1,7 @@
 // server/src/lifecycle/augment.ts
 import type { Snapshot } from "../scanner/types";
 import type { ForestConfig } from "./config";
-import { computeLifecycle } from "./status";
+import { computeLifecycle, inStartPeriod } from "./status";
 
 export type AugmentInput = {
   enabled: boolean;
@@ -10,6 +10,9 @@ export type AugmentInput = {
   parseError?: string | null;
   /** Runs the health command; only called when enabled + config.health + servicesUp. */
   runHealth: () => Promise<{ exitCode: number }>;
+  /** When a Start last succeeded (registry), for the start-period grace window. */
+  startedAt?: number | null;
+  now?: number;
 };
 
 function servicesUp(snap: Snapshot): boolean {
@@ -36,7 +39,13 @@ export async function augmentWithLifecycle(snap: Snapshot, input: AugmentInput):
   }
 
   snap.lifecycle = {
-    status: computeLifecycle({ enabled: input.enabled, hasConfig, servicesUp: up, health }),
+    status: computeLifecycle({
+      enabled: input.enabled,
+      hasConfig,
+      servicesUp: up,
+      health,
+      inStartPeriod: inStartPeriod(input.startedAt ?? null, input.config?.startPeriod, input.now),
+    }),
     hasConfig,
     enabled: input.enabled,
     health,

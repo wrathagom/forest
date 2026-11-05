@@ -7,13 +7,15 @@ export type LifecycleSection = {
   stop?: string;
   health?: string;
   url?: string;
+  /**
+   * `start_period` in forest.yaml: seconds after a successful Start during which
+   * a failing health check shows `starting` rather than errors/stopped. Unset →
+   * DEFAULT_START_PERIOD_S; 0 disables the grace window.
+   */
+  startPeriod?: number;
 };
 
-export type ForestConfig = {
-  start?: string;
-  stop?: string;
-  health?: string;
-  url?: string;
+export type ForestConfig = LifecycleSection & {
   sections?: Record<string, LifecycleSection>;
 };
 
@@ -22,7 +24,8 @@ const COMMAND_KEYS = ["start", "stop", "health", "url"] as const;
 /**
  * Pull the recognised string keys out of one object (top level or a section).
  * Trims, drops empty strings, and drops a `url` whose scheme isn't http(s) (it's
- * rendered as an href). Returns the keys that survived — possibly none.
+ * rendered as an href). Also reads a numeric `start_period`. Returns the keys
+ * that survived — possibly none.
  */
 function readSection(obj: Record<string, unknown>): LifecycleSection {
   const out: LifecycleSection = {};
@@ -31,6 +34,9 @@ function readSection(obj: Record<string, unknown>): LifecycleSection {
     if (typeof v === "string" && v.trim() !== "") out[key] = v.trim();
   }
   if (out.url !== undefined && !/^https?:\/\//i.test(out.url)) delete out.url;
+  // Non-negative seconds; anything else is ignored (falls back to the default).
+  const sp = obj.start_period;
+  if (typeof sp === "number" && Number.isFinite(sp) && sp >= 0) out.startPeriod = sp;
   return out;
 }
 
@@ -53,7 +59,7 @@ export type ConfigResult = {
 
 /**
  * Read and parse `<projectPath>/forest.yaml`. Reads top-level
- * `start`/`stop`/`health`/`url` (each a string) plus an optional `sections` map
+ * `start`/`stop`/`health`/`url` (each a string), `start_period` (seconds), plus an optional `sections` map
  * of the same shape; everything else is ignored. Missing file, malformed YAML,
  * or no recognised content all yield a null `config` — see `parseError` to tell
  * a broken file from an absent one.
