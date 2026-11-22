@@ -56,7 +56,10 @@ const forestHighlight = HighlightStyle.define([
 
 const forestTheme: Extension = EditorView.theme(
   {
-    "&": { backgroundColor: "var(--bg)", color: "var(--fg)", height: "100%", fontSize: "13px" },
+    "&": { backgroundColor: "var(--bg)", color: "var(--fg)", height: "100%",
+      // 13px at the default 16px root; rem so it follows the low-DPI bump in
+      // styles.css (:root becomes 17px on non-retina screens).
+      fontSize: "0.8125rem" },
     ".cm-content": {
       fontFamily:
         '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", ui-monospace, Menlo, monospace',

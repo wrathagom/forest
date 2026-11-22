@@ -38,7 +38,21 @@
   --tok-in: #6ee7b7;
   --tok-out: #f59e0b;
   --tok-cache: #8b5cf6;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* UI font stack. macOS gets SF Mono / Menlo as before. Everywhere else
+     those names miss and the generic `monospace` lands on whatever the OS
+     maps it to (Nimbus Mono / Courier on many Linux boxes), which is thin,
+     serifed and illegible at 1x. So name well-hinted screen monos for
+     Windows/Linux, then the bundled FiraCode as a guaranteed fallback. */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, "Cascadia Mono", Consolas,
+    "JetBrains Mono", "Fira Code", "FiraCode Nerd Font Mono", "DejaVu Sans Mono", monospace;
+  font-family: var(--font-mono);
+}
+/* Non-retina screens: the type scale was tuned on a 2x Mac, where 0.6rem
+   (9.6px) still has ~19 device pixels to draw with. At 1x it has 9.6 and
+   falls apart. Everything is rem-based, so nudging the root scales the whole
+   UI (text and spacing together) without touching the retina look. */
+@media (max-resolution: 1.4dppx) {
+  :root { font-size: 17px; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); overflow: hidden; }
@@ -808,7 +822,7 @@ a.chip:hover { text-decoration: underline; }
 }
 .commit-view-message {
   margin: 0.4rem 0 0;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.78rem;
   white-space: pre-wrap;
   color: var(--fg);
@@ -972,7 +986,7 @@ a.chip:hover { text-decoration: underline; }
   border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 .msg-blocks .tool-summary {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.74rem;
   color: var(--fg-dim);
   word-break: break-all;
@@ -998,7 +1012,7 @@ a.chip:hover { text-decoration: underline; }
 .markdown-body h4, .markdown-body h5, .markdown-body h6 { font-size: 1em; }
 .markdown-body a { color: var(--accent); }
 .markdown-body code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.88em;
   background: color-mix(in srgb, var(--fg-faint) 16%, transparent);
   border-radius: 3px;
@@ -1201,7 +1215,7 @@ a.chip:hover { text-decoration: underline; }
 .task-view-title { font-size: 1rem; color: var(--fg); }
 .task-badge { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em;
   padding: 0.1rem 0.4rem; border-radius: 3px; color: var(--bg); }
-.task-view-meta { width: 100%; font-size: 0.72rem; font-family: ui-monospace, monospace; }
+.task-view-meta { width: 100%; font-size: 0.72rem; font-family: var(--font-mono); }
 .task-view-section { display: flex; flex-direction: column; gap: 0.3rem; }
 .task-view-label { color: var(--fg-dim); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.07em; }
 .task-view-intent { margin: 0; white-space: pre-wrap; font: inherit; font-size: 0.85rem; color: var(--fg); }
