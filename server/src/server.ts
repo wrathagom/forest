@@ -26,6 +26,8 @@ export type Route = {
 
 export type ServerDeps = {
   port: number;
+  /** Interface to bind. Defaults to loopback: Forest has no auth, so it must not listen on the LAN. */
+  hostname?: string;
   db: Database;
   loop: Loop;
   log: Logger;
@@ -61,10 +63,11 @@ function cacheHeadersFor(pathname: string): HeadersInit {
 }
 
 export function startServer(deps: ServerDeps) {
-  const { port, routes, staticDir, db, loop, log, sessions } = deps;
+  const { port, hostname = "127.0.0.1", routes, staticDir, db, loop, log, sessions } = deps;
 
   return Bun.serve<AttachData>({
     port,
+    hostname,
     async fetch(request, server) {
       const url = new URL(request.url);
 

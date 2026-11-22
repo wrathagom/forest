@@ -154,6 +154,7 @@ setInterval(() => {
 }, 30_000);
 
 const port = parseInt(process.env.FOREST_PORT ?? "52810", 10);
+const hostname = process.env.FOREST_HOST ?? "127.0.0.1";
 const staticDir = process.env.FOREST_STATIC_DIR ?? join(dirname(new URL(import.meta.url).pathname), "../../web/dist");
 
 const vault = new Vault(db);
@@ -274,6 +275,7 @@ void scanAllProfiles("initial scan");
 
 startServer({
   port,
+  hostname,
   db,
   loop,
   log,
@@ -312,7 +314,7 @@ startServer({
 });
 
 loop.start();
-log("info", "forest started", { port, staticDir });
+log("info", "forest started", { hostname, port, staticDir });
 
 // Build the phrase index on startup when it is stale (never built, too old, or
 // enough new messages have arrived). Cooperative + fire-and-forget: it yields to
