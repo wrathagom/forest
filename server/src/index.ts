@@ -181,6 +181,7 @@ setInterval(() => {
 }, 30_000);
 
 const port = parseInt(process.env.FOREST_PORT ?? "52810", 10);
+const hostname = process.env.FOREST_HOST ?? "127.0.0.1";
 const staticDir = process.env.FOREST_STATIC_DIR ?? join(dirname(new URL(import.meta.url).pathname), "../../web/dist");
 
 const vault = new Vault(db);
@@ -337,10 +338,10 @@ routes.push(...mcpRoutes({
   isCallbackAllowed: (url) => isAllowedCallback(url, getMcpConfig(db).callbackHosts),
 }));
 
-startServer({ port, db, loop, log, staticDir, sessions, routes });
+startServer({ port, hostname, db, loop, log, staticDir, sessions, routes });
 
 loop.start();
-log("info", "forest started", { port, staticDir });
+log("info", "forest started", { hostname, port, staticDir });
 
 // Build the phrase index on startup when it is stale (never built, too old, or
 // enough new messages have arrived). Cooperative + fire-and-forget: it yields to

@@ -40,6 +40,12 @@ afterAll(() => {
   server.stop();
 });
 
+describe("bind address", () => {
+  test("defaults to loopback so the unauthenticated API is not exposed on the LAN", () => {
+    expect(server.hostname).toBe("127.0.0.1");
+  });
+});
+
 describe("GET /api/projects", () => {
   test("returns visible projects with their latest snapshot and config", async () => {
     const res = await fetch(`${baseUrl}/api/projects`);

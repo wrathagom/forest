@@ -7,6 +7,8 @@ tracking, and tasks, plus a minimal mobile surface.
 > **Security:** Forest has **no authentication** on its HTTP or WebSocket
 > routes. It must stay bound to `localhost` or a private mesh (netbird /
 > tailscale). Do not expose it to the public internet.
+> The server binds to `127.0.0.1` by default; set `FOREST_HOST` (e.g. a mesh
+> interface IP) only when you deliberately want it reachable elsewhere.
 
 ## Prerequisites
 

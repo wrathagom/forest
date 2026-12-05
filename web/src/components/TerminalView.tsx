@@ -79,13 +79,19 @@ export default function TerminalView(props: {
       }
     }
 
+    // 13px at the default 16px root, scaled by the root size so the terminal
+    // follows the low-DPI bump in styles.css (:root is 17px on non-retina
+    // screens). xterm wants whole pixels for crisp cell metrics.
+    const rootPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const fontSize = Math.round((13 * rootPx) / 16);
+
     term = new Terminal({
       // Prefer the *Mono* variant: it forces every icon glyph to the same
       // cell width terminals expect. The non-Mono variant has variable-width
       // icons that render but throw off cell math and may render some PUA
       // glyphs as fallback characters.
       fontFamily: '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", ui-monospace, Menlo, monospace',
-      fontSize: 13,
+      fontSize,
       theme: xtermTheme(currentTheme()),
       // xterm parses OSC 8 hyperlink escapes and applies link styling
       // regardless, but the click handler only runs if linkHandler is set.

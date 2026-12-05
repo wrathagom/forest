@@ -5,7 +5,7 @@ export default defineConfig({
   plugins: [solid()],
   server: {
     proxy: {
-      "/api": "http://localhost:52810",
+      "/api": "http://127.0.0.1:52810",
     },
   },
   test: {
